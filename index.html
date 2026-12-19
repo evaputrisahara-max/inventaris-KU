@@ -1,0 +1,993 @@
+(function(){
+var KEY='inventaris-sman-cendekia-v1';
+var KATS=['Perlengkapan Ruang Kelas','Perlengkapan Kantor dan Administrasi','Perlengkapan Laboratorium','Perlengkapan Perpustakaan','Peralatan Elektronik','Peralatan Olahraga','Perlengkapan Kebersihan'];
+var $=function(id){return document.getElementById(id)};
+var data=[],editId=null,delId=null,pending=null,downloads=null,mem=null;
+
+function load(){try{var r=localStorage.getItem(KEY);if(r){var a=JSON.parse(r);if(Array.isArray(a))return a}}catch(e){}return mem?JSON.parse(mem):[]}
+function save(){var s=JSON.stringify(data);mem=s;try{localStorage.setItem(KEY,s)}catch(e){}}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function fmtDate(s){if(!s)return'-';var p=s.split('-');return p.length===3?p[2]+'/'+p[1]+'/'+p[0]:s}
+function fmtNum(n){return Number(n).toLocaleString('id-ID')}
+function condClass(k){return k==='Baik'?'Baik':k==='Rusak Ringan'?'RR':'RB'}
+var toastT;function toast(m){var t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('on')},3200)}
+
+// filter dropdown
+KATS.forEach(function(k){var o=document.createElement('option');o.textContent=k;$('fKat').appendChild(o)});
+
+function filtered(){
+  var q=$('q').value.trim().toLowerCase(),fk=$('fKat').value,fc=$('fKon').value,fl=$('fLok').value;
+  return data.filter(function(d){
+    return (!q||d.nama.toLowerCase().indexOf(q)>-1||d.kode.toLowerCase().indexOf(q)>-1||(d.merek||'').toLowerCase().indexOf(q)>-1)&&(!fk||d.kategori===fk)&&(!fc||d.kondisi===fc)&&(!fl||d.lokasi===fl);
+  });
+}
+
+function render(){
+  // dashboard
+  var tot=0,b=0,rr=0,rb=0,kt={};
+  data.forEach(function(d){tot+=d.jumlah;kt[d.kategori]=1;if(d.kondisi==='Baik')b+=d.jumlah;else if(d.kondisi==='Rusak Ringan')rr+=d.jumlah;else rb+=d.jumlah});
+  $('stTotal').textContent=fmtNum(tot);$('stJenis').textContent=data.length+' jenis barang';
+  $('stBaik').textContent=fmtNum(b);$('stRR').textContent=fmtNum(rr);$('stRB').textContent=fmtNum(rb);
+  $('stKat').textContent=Object.keys(kt).length;
+  var jb=0,jr=0,jx=0,rc={};
+  KATS.forEach(function(k){rc[k]={j:0,t:0,b:0,r:0,x:0}});
+  data.forEach(function(d){
+    var c=rc[d.kategori];if(!c)return;c.j++;c.t+=d.jumlah;
+    if(d.kondisi==='Baik'){c.b+=d.jumlah;jb++}else if(d.kondisi==='Rusak Ringan'){c.r+=d.jumlah;jr++}else{c.x+=d.jumlah;jx++}
+  });
+  $('stBaikJ').textContent='unit dari '+jb+' jenis';$('stRRJ').textContent='unit dari '+jr+' jenis';$('stRBJ').textContent='unit dari '+jx+' jenis';
+  var cell=function(n,bold){return '<td class="num'+(n?'':' z')+'">'+(bold?'<b>'+fmtNum(n)+'</b>':fmtNum(n))+'</td>'};
+  $('recapBody').innerHTML=KATS.map(function(k){var c=rc[k];return '<tr><td>'+esc(k)+'</td>'+cell(c.j)+cell(c.t,true)+cell(c.b)+cell(c.r)+cell(c.x)+'</tr>'}).join('');
+  $('recapFoot').innerHTML='<tr><td>TOTAL</td><td class="num">'+data.length+'</td><td class="num">'+fmtNum(tot)+'</td><td class="num">'+fmtNum(b)+'</td><td class="num">'+fmtNum(rr)+'</td><td class="num">'+fmtNum(rb)+'</td></tr>';
+  // table
+  var rows=filtered(),tb=$('tb');
+  tb.innerHTML=rows.map(function(d,i){
+    return '<tr><td class="num">'+(i+1)+'</td><td><span class="kd">'+esc(d.kode)+'</span></td>'
+    +'<td><div class="nm">'+esc(d.nama)+'</div>'+metaLine(d)+(d.ket?'<div class="kt">'+esc(d.ket)+'</div>':'')+'</td>'
+    +'<td>'+esc(d.kategori)+'</td><td class="num"><b>'+fmtNum(d.jumlah)+'</b></td><td>'+esc(d.satuan)+'</td>'
+    +'<td><span class="pill '+condClass(d.kondisi)+'">'+esc(d.kondisi)+'</span></td><td>'+esc(d.lokasi)+(d.pj?'<div class="kt">PJ: '+esc(d.pj)+'</div>':'')+'</td><td style="white-space:nowrap">'+fmtDate(d.tanggal)+'</td>'
+    +'<td class="noprint"><div class="acts"><button class="ib" type="button" data-edit="'+esc(d.id)+'" aria-label="Edit '+esc(d.nama)+'" title="Edit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></button>'
+    +'<button class="ib del" type="button" data-del="'+esc(d.id)+'" aria-label="Hapus '+esc(d.nama)+'" title="Hapus"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button></div></td></tr>';
+  }).join('');
+  var em=$('empty');
+  if(!rows.length){
+    em.hidden=false;
+    if(!data.length){em.innerHTML=can('seed')?'<b>Belum ada data inventaris</b>Isi formulir di atas untuk menambah barang pertama.<br><br><button class="btn soft" type="button" id="btnSample">Muat data awal lengkap</button>':'<b>Belum ada data inventaris</b>Admin belum menginput data barang.'}
+    else em.innerHTML='<b>Data tidak ditemukan</b>Coba ubah kata kunci atau filter.';
+  } else em.hidden=true;
+  var st=0;rows.forEach(function(d){st+=d.jumlah});
+  $('info').innerHTML='Menampilkan <b>'+rows.length+'</b> dari <b>'+data.length+'</b> data';
+  $('sum').innerHTML='Total jumlah barang tampil: <b>'+fmtNum(st)+'</b>';
+  renderViews();
+}
+
+// validation
+function setErr(id,m){var f=$('f-'+id);f.classList.add('err');f.querySelector('.msg').textContent=m}
+function clearErr(){document.querySelectorAll('.f.err').forEach(function(f){f.classList.remove('err')})}
+function validate(v){
+  clearErr();var first=null,ok=true;
+  function bad(id,m){setErr(id,m);ok=false;if(!first)first=id}
+  if(!v.kode)bad('kategori','Pilih kategori agar kode barang dibuat otomatis.');
+  else if(data.some(function(d){return d.kode.toLowerCase()===v.kode.toLowerCase()&&d.id!==editId}))bad('kode','Kode sudah dipakai barang lain.');
+  if(!v.nama)bad('nama','Nama barang wajib diisi.');
+  if(!v.kategori)bad('kategori','Pilih kategori barang.');
+  if($('jumlah').value.trim()==='')bad('jumlah','Jumlah barang wajib diisi.');
+  else if(!(v.jumlah>0)||Math.floor(v.jumlah)!==v.jumlah)bad('jumlah','Jumlah harus bilangan bulat lebih dari 0.');
+  if(!v.satuan)bad('satuan','Pilih satuan barang.');
+  if(!v.kondisi)bad('kondisi','Pilih kondisi barang.');
+  if(!v.lokasi)bad('lokasi','Lokasi barang wajib diisi.');
+  if(!v.tanggal)bad('tanggal','Tanggal pendataan wajib diisi.');
+  var ty=$('tahun').value.trim();if(ty&&(!/^\d{4}$/.test(ty)||+ty<1990||+ty>new Date().getFullYear()))bad('tahun','Isi tahun 4 digit (1990 sampai tahun ini).');
+  if(first)$(first).focus();
+  return ok;
+}
+function readForm(){
+  return{kode:$('kode').value.trim(),nama:$('nama').value.trim(),kategori:$('kategori').value,jumlah:Number($('jumlah').value),
+    satuan:$('satuan').value,kondisi:$('kondisi').value,lokasi:$('lokasi').value.trim(),tanggal:$('tanggal').value,ket:$('ket').value.trim(),merek:$('merek').value.trim(),tahun:$('tahun').value.trim()?Number($('tahun').value):'',sumber:$('sumber').value,pj:$('pj').value.trim()};
+}
+function clearForm(){
+  $('form').reset();clearErr();$('tanggal').value=today();
+}
+function exitEdit(){
+  editId=null;$('formTitle').firstChild.nodeValue='Tambah Data Barang ';$('modeBadge').textContent='Baru';
+  $('btnSimpan').textContent='Simpan Data';$('editBar').classList.remove('on');
+}
+var PFX={'Perlengkapan Ruang Kelas':'RK','Perlengkapan Kantor dan Administrasi':'KA','Perlengkapan Laboratorium':'LAB','Perlengkapan Perpustakaan':'PST','Peralatan Elektronik':'ELK','Peralatan Olahraga':'OLR','Perlengkapan Kebersihan':'KBR'};
+function nextKode(kat,list){
+  var px=PFX[kat];if(!px)return '';var max=0,re=new RegExp('^'+px+'-(\\d+)$','i');
+  (list||data).forEach(function(d){var m=re.exec(d.kode);if(m)max=Math.max(max,parseInt(m[1],10))});
+  return px+'-'+String(max+1).padStart(3,'0');
+}
+
+$('form').addEventListener('submit',function(e){
+  e.preventDefault();if(editId?!can('edit'):!can('add'))return;var v=readForm();if(!validate(v))return;
+  if(editId){
+    data=data.map(function(d){return d.id===editId?Object.assign({id:d.id},v):d});
+    toast('Data berhasil diperbarui');logAct('Ubah data barang',v.nama+' ('+v.kode+')');exitEdit();
+  }else{
+    v.id='i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    data.push(v);toast('Data berhasil disimpan');logAct('Tambah data barang',v.nama+' ('+v.kode+')');
+  }
+  save();clearForm();render();
+});
+$('btnReset').addEventListener('click',function(){clearForm()});
+$('btnBatal').addEventListener('click',function(){clearForm();exitEdit()});
+$('kategori').addEventListener('change',function(){if(!editId)$('kode').value=nextKode($('kategori').value)});
+['kode','nama','kategori','jumlah','satuan','kondisi','lokasi','tanggal','tahun'].forEach(function(id){
+  $(id).addEventListener('input',function(){$('f-'+id).classList.remove('err')});
+  $(id).addEventListener('change',function(){$('f-'+id).classList.remove('err')});
+});
+
+// table actions
+$('tb').addEventListener('click',function(e){
+  var be=e.target.closest('[data-edit]'),bd=e.target.closest('[data-del]');
+  if(be&&can('edit')){
+    var d=data.filter(function(x){return x.id===be.getAttribute('data-edit')})[0];if(!d)return;
+    editId=d.id;clearErr();
+    $('kode').value=d.kode;$('nama').value=d.nama;$('kategori').value=d.kategori;$('jumlah').value=d.jumlah;$('satuan').value=d.satuan;
+    $('kondisi').value=d.kondisi;$('lokasi').value=d.lokasi;$('tanggal').value=d.tanggal;$('ket').value=d.ket||'';$('merek').value=d.merek||'';$('tahun').value=d.tahun||'';$('sumber').value=d.sumber||'';$('pj').value=d.pj||'';
+    $('formTitle').firstChild.nodeValue='Edit Data Barang ';$('modeBadge').textContent='Mode Edit';$('btnSimpan').textContent='Perbarui Data';
+    $('editBar').textContent='Anda sedang mengedit: '+d.nama+' ('+d.kode+'). Tekan Batal untuk keluar dari mode edit.';$('editBar').classList.add('on');
+    $('formCard').scrollIntoView({behavior:'smooth',block:'start'});$('nama').focus({preventScroll:true});
+  }
+  if(bd&&can('del')){
+    var x=data.filter(function(y){return y.id===bd.getAttribute('data-del')})[0];if(!x)return;
+    delId=x.id;delName=x.nama+' ('+x.kode+')';$('mText').textContent='Data "'+x.nama+'" ('+x.kode+') akan dihapus dan tidak dapat dikembalikan.';
+    $('modal').classList.add('on');$('mYes').focus();
+  }
+});
+function closeModal(){$('modal').classList.remove('on');delId=null;pending=null;pendPerm='';$('mTitle').textContent='Hapus data ini?';$('mYes').textContent='Ya, Hapus'}
+$('mNo').addEventListener('click',closeModal);
+$('modal').addEventListener('click',function(e){if(e.target===$('modal'))closeModal()});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'){if($('modal').classList.contains('on'))closeModal();$('pwModal').classList.remove('on')}});
+$('mYes').addEventListener('click',function(){
+  if(pending&&can(pendPerm||'seed')){pending()}else if(delId&&can('del')){data=data.filter(function(d){return d.id!==delId});if(editId===delId){clearForm();exitEdit()}save();render();toast('Data berhasil dihapus');logAct('Hapus data barang',delName)}
+  closeModal();
+});
+
+// data awal (simulasi) 47 barang
+var SEED=[
+['Meja Siswa',0,120,'unit','Ruang Kelas X-XII'],['Kursi Siswa',0,120,'unit','Ruang Kelas X-XII'],['Meja Guru',0,10,'unit','Ruang Kelas X-XII'],['Kursi Guru',0,10,'unit','Ruang Kelas X-XII'],
+['Papan Tulis',0,10,'unit','Ruang Kelas X-XII'],['Jam Dinding',0,10,'unit','Ruang Kelas X-XII'],['Lemari Kelas',0,10,'unit','Ruang Kelas X-XII'],['Tempat Sampah',0,10,'unit','Ruang Kelas X-XII'],
+['Komputer',1,10,'unit','Ruang Tata Usaha'],['Laptop',1,5,'unit','Ruang Guru'],['Printer',1,4,'unit','Ruang Tata Usaha'],['Scanner',1,2,'unit','Ruang Tata Usaha'],
+['Meja Kantor',1,8,'unit','Ruang Kantor'],['Kursi Kantor',1,12,'unit','Ruang Kantor'],['Lemari Arsip',1,5,'unit','Ruang Arsip'],['Mesin Fotokopi',1,1,'unit','Ruang Tata Usaha'],
+['Mikroskop',2,10,'unit','Laboratorium IPA'],['Tabung Reaksi',2,50,'buah','Laboratorium IPA'],['Gelas Ukur',2,20,'buah','Laboratorium IPA'],['Model Kerangka Manusia',2,2,'unit','Laboratorium IPA'],
+['Meja Laboratorium',2,10,'unit','Laboratorium IPA'],['Kursi Laboratorium',2,20,'unit','Laboratorium IPA'],
+['Rak Buku',3,10,'unit','Perpustakaan'],['Buku Pelajaran',3,300,'buku','Perpustakaan'],['Meja Baca',3,5,'unit','Perpustakaan'],['Kursi Baca',3,20,'unit','Perpustakaan'],
+['Komputer Perpustakaan',3,2,'unit','Perpustakaan'],['Lemari Buku',3,3,'unit','Perpustakaan'],
+['Proyektor',4,6,'unit','Ruang Multimedia'],['Speaker',4,5,'unit','Aula'],['Mikrofon',4,4,'unit','Aula'],['Televisi',4,3,'unit','Ruang Guru'],
+['Kipas Angin',4,15,'unit','Ruang Kelas X-XII'],['AC',4,5,'unit','Ruang Kantor'],['Kamera CCTV',4,12,'unit','Area Sekolah'],
+['Bola Sepak',5,5,'buah','Gudang Olahraga'],['Bola Voli',5,8,'buah','Gudang Olahraga'],['Bola Basket',5,6,'buah','Gudang Olahraga'],['Net Voli',5,2,'buah','Gudang Olahraga'],
+['Raket Badminton',5,10,'buah','Gudang Olahraga'],['Matras Olahraga',5,5,'buah','Gudang Olahraga'],
+['Sapu',6,15,'buah','Gudang Kebersihan'],['Pel Lantai',6,10,'buah','Gudang Kebersihan'],['Ember',6,10,'buah','Gudang Kebersihan'],['Tempat Sampah Besar',6,8,'unit','Gudang Kebersihan'],
+['Sekop Sampah',6,10,'buah','Gudang Kebersihan'],['Kemoceng',6,10,'buah','Gudang Kebersihan']];
+var COND={'Printer':'Rusak Ringan','Papan Tulis':'Rusak Ringan','Mikroskop':'Rusak Ringan','Kipas Angin':'Rusak Ringan','Bola Voli':'Rusak Ringan','Sapu':'Rusak Ringan',
+  'Mesin Fotokopi':'Rusak Berat','Net Voli':'Rusak Berat','Scanner':'Rusak Berat','Model Kerangka Manusia':'Rusak Berat'};
+var KETC={'Baik':'Kondisi baik, layak pakai','Rusak Ringan':'Rusak ringan, perlu perbaikan','Rusak Berat':'Rusak berat, perlu diservis besar atau diganti'};
+function seedDate(i){var d=new Date();d.setDate(d.getDate()-(20+(i*7)%160));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function buildSeed(){
+  var t=today(),out=[];
+  SEED.forEach(function(r,i){
+    var kat=KATS[r[1]];
+    out.push({id:'b'+String(i+1).padStart(3,'0'),kode:nextKode(kat,out),nama:r[0],kategori:kat,jumlah:r[2],satuan:r[3],kondisi:COND[r[0]]||'Baik',lokasi:r[4],tanggal:seedDate(i),ket:KETC[COND[r[0]]||'Baik'],merek:metaFor(r[0]).merek,tahun:metaFor(r[0]).tahun,sumber:metaFor(r[0]).sumber,pj:roomPj(r[4])});
+  });
+  return buildExtra(out);
+}
+var SKEY='inventaris-seed-v3';
+function markSeeded(){try{localStorage.setItem(SKEY,'1')}catch(e){}}
+function wasSeeded(){try{return localStorage.getItem(SKEY)==='1'}catch(e){return false}}
+function applySeed(){data=buildSeed();markSeeded();save();clearForm();exitEdit();render();toast('Data awal lengkap berhasil dimuat');logAct('Muat data awal','Data awal inventaris sekolah')}
+$('empty').addEventListener('click',function(e){
+  if(!can('seed')||!e.target.closest('#btnSample'))return;applySeed();
+});
+$('btnSeed').addEventListener('click',function(){
+  if(!can('seed'))return;
+  if(!data.length){applySeed();return}
+  pending=applySeed;$('mTitle').textContent='Muat ulang data awal?';$('mText').textContent='Seluruh data saat ini akan diganti dengan data awal lengkap sekolah. Perubahan yang sudah Anda buat akan hilang.';
+  $('mYes').textContent='Ya, Ganti';$('modal').classList.add('on');$('mNo').focus();
+});
+$('btnTambah').addEventListener('click',function(){
+  if(!can('add'))return;clearForm();exitEdit();
+  $('formCard').scrollIntoView({behavior:'smooth',block:'start'});$('kategori').focus({preventScroll:true});
+});
+
+['input','change'].forEach(function(ev){['q','fKat','fKon','fLok'].forEach(function(id){$(id).addEventListener(ev,render)})});
+
+// print + pdf
+var logoPng=null,LOGO_SVG='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="52" height="52" role="img" aria-label="Logo InventarisKu"><path d="M32 3 L57 11.5 V32 C57 46.5 46.5 56 32 61 C17.5 56 7 46.5 7 32 V11.5 Z" fill="#10264d" stroke="#fbf6ea" stroke-width="2.5" stroke-linejoin="round"/><polygon points="32,11 34.3,16.2 40,16.8 35.7,20.5 37,26 32,23.1 27,26 28.3,20.5 24,16.8 29.7,16.2" fill="#bfdbfe"/><path d="M14 31 Q23 27 32 31 Q41 27 50 31 V47 Q41 43 32 47 Q23 43 14 47 Z" fill="#fbf6ea"/><path d="M32 31 V47" stroke="#10264d" stroke-width="1.6"/><path d="M36 35.5 H45 M36 39 H45 M36 42.5 H42" stroke="#1b3a73" stroke-width="1.6" stroke-linecap="round"/><path d="M18.5 36 L21.5 39 L27 34" fill="none" stroke="#1f8a5b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+try{var li=new Image();li.onload=function(){try{var c=document.createElement('canvas');c.width=c.height=200;c.getContext('2d').drawImage(li,0,0,200,200);logoPng=c.toDataURL('image/png')}catch(e){}};li.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(LOGO_SVG)}catch(e){}
+function buildPdf(all){
+  var J=window.jspdf&&window.jspdf.jsPDF;if(!J||!window.jspdf)return null;
+  var doc=new J({orientation:'landscape',unit:'pt',format:'a4'}),W=doc.internal.pageSize.getWidth();
+  doc.setFillColor(16,38,77);doc.rect(0,0,W,70,'F');
+  var tx=40;if(logoPng){try{doc.addImage(logoPng,'PNG',40,10,50,50);tx=100}catch(e){}}
+  doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.text((profil.nama||'SEKOLAH').toUpperCase(),tx,28);
+  doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text(profil.alamat+', '+profil.kota,tx,43);doc.text('NPSN '+profil.npsn+'  |  Telp. '+profil.telp+'  |  '+profil.email,tx,56);
+  var d=new Date(),ds=d.toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'});
+  
+  var rows=all?data.slice():filtered(),tot=0,b=0,rr=0,rb=0;
+  rows.forEach(function(x){tot+=x.jumlah;if(x.kondisi==='Baik')b+=x.jumlah;else if(x.kondisi==='Rusak Ringan')rr+=x.jumlah;else rb+=x.jumlah});
+  doc.setTextColor(16,38,77);doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text('LAPORAN INVENTARIS BARANG SEKOLAH',W/2,92,{align:'center'});doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text('Tahun Ajaran '+profil.ta,W/2,105,{align:'center'});doc.text('Dicetak: '+ds,W-40,105,{align:'right'});
+  doc.setFontSize(10);
+  doc.text('Jenis barang: '+rows.length+'   |   Total jumlah: '+tot+'   |   Baik: '+b+'   |   Rusak ringan: '+rr+'   |   Rusak berat: '+rb,40,124);
+  var fk=all?'':$('fKat').value,fc=all?'':$('fKon').value,q=all?'':$('q').value.trim(),fl=all?'':$('fLok').value;
+  if(fk||fc||q||fl){doc.setTextColor(100,112,138);doc.text('Filter: '+[q&&'pencarian "'+q+'"',fk,fc,fl].filter(Boolean).join(', '),40,138)}
+  var rc={};KATS.forEach(function(k){rc[k]=[0,0,0,0,0]});
+  rows.forEach(function(x){var c=rc[x.kategori];if(!c)return;c[0]++;c[1]+=x.jumlah;if(x.kondisi==='Baik')c[2]+=x.jumlah;else if(x.kondisi==='Rusak Ringan')c[3]+=x.jumlah;else c[4]+=x.jumlah});
+  doc.autoTable({startY:fk||fc||q||fl?148:136,margin:{left:40,right:40},
+    head:[['Rekap Kategori','Jenis','Total Jumlah','Baik','Rusak Ringan','Rusak Berat']],
+    body:KATS.map(function(k){return[k].concat(rc[k])}),
+    foot:[['TOTAL',rows.length,tot,b,rr,rb]],
+    styles:{fontSize:9,cellPadding:4,textColor:[20,33,61]},headStyles:{fillColor:[27,58,115],textColor:255},
+    footStyles:{fillColor:[16,38,77],textColor:255},columnStyles:{1:{halign:'center'},2:{halign:'center'},3:{halign:'center'},4:{halign:'center'},5:{halign:'center'}}});
+  doc.autoTable({startY:doc.lastAutoTable.finalY+18,margin:{left:40,right:40},
+    head:[['No','Kode','Nama Barang','Kategori','Jml','Satuan','Kondisi','Lokasi','Merek / Tipe','Tahun','Sumber Dana','Penanggung Jawab','Tanggal']],
+    body:rows.map(function(x,i){return[i+1,x.kode,x.nama,x.kategori,x.jumlah,x.satuan,x.kondisi,x.lokasi,x.merek||'-',x.tahun||'-',x.sumber||'-',x.pj||'-',fmtDate(x.tanggal)]}),
+    styles:{fontSize:7,cellPadding:3,textColor:[20,33,61]},headStyles:{fillColor:[27,58,115],textColor:255},
+    alternateRowStyles:{fillColor:[239,246,255]},columnStyles:{0:{halign:'center',cellWidth:28},4:{halign:'center'}}});
+  var y=doc.lastAutoTable.finalY+26,H0=doc.internal.pageSize.getHeight();
+  if(y+110>H0-30){doc.addPage();y=60}
+  var cx1=W*0.25,cx2=W*0.75;
+  doc.setTextColor(20,33,61);doc.setFont('helvetica','normal');doc.setFontSize(10);
+  doc.text('Mengetahui,',cx1,y,{align:'center'});doc.text('Kepala Sekolah',cx1,y+13,{align:'center'});
+  doc.text(profil.kota+', '+ds,cx2,y,{align:'center'});doc.text(profil.ttd2j,cx2,y+13,{align:'center'});
+  doc.setFont('helvetica','bold');doc.text(profil.kepsek,cx1,y+78,{align:'center'});doc.text(profil.ttd2n,cx2,y+78,{align:'center'});
+  doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text('NIP. '+profil.kepsekNip,cx1,y+91,{align:'center'});doc.text('NIP. '+profil.ttd2nip,cx2,y+91,{align:'center'});
+  var n=doc.internal.getNumberOfPages(),H=doc.internal.pageSize.getHeight();
+  for(var p=1;p<=n;p++){doc.setPage(p);doc.setFontSize(8);doc.setTextColor(100,112,138);doc.text('Halaman '+p+' dari '+n,W-40,H-20,{align:'right'})}
+  return doc.output('blob');
+}
+function doPdf(all){
+  if(!data.length){toast('Belum ada data untuk dibuat laporan.');return}
+  var blob;try{blob=buildPdf(all)}catch(e){blob=null}
+  if(!blob){toast('Pustaka PDF belum termuat. Periksa koneksi internet lalu coba lagi.');return}
+  if(!downloads){
+    try{var a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download='Laporan InventarisKu SMA Cendekia Nusantara '+today()+'.pdf';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},5000);toast('Laporan PDF diunduh')}
+    catch(e){toast('Unduhan tidak tersedia di tampilan ini. Buka halaman ini langsung di peramban.')}
+    return;
+  }
+  downloads.save({filename:'Laporan InventarisKu SMA Cendekia Nusantara '+today()+'.pdf',data:blob})
+    .then(function(){toast('Laporan PDF disimpan')})
+    .catch(function(err){if(!err||err.code!=='declined')toast('PDF tidak dapat disimpan di tampilan ini.')});
+}
+$('btnPdf').addEventListener('click',function(){if(can('report'))doPdf(false)});
+try{claude.use('downloads').then(function(d){downloads=d}).catch(function(){})}catch(e){}
+
+// ===== Peran dan hak akses =====
+var ROLES={admin:'Admin',kepsek:'Kepala Sekolah',tu:'Staf Administrasi/TU',guru:'Guru',umum:'Pengguna Umum',dosen:'Dosen Penguji'};
+var ROLE_NOTE={admin:'Akses penuh',kepsek:'Memantau dan melihat laporan',tu:'Input dan perbarui data',guru:'Hanya melihat data',umum:'Informasi publik',dosen:'Pemeriksaan: semua fitur'};
+var PERM={
+  admin:{views:['dash','barang','kategori','kondisi','lokasi','sekolah','laporan','pengguna','riwayat'],add:1,edit:1,del:1,seed:1,report:1,users:1},
+  kepsek:{views:['dash','barang','kategori','kondisi','lokasi','sekolah','laporan','riwayat'],report:1},
+  tu:{views:['dash','barang','kategori','kondisi','lokasi','sekolah','laporan'],add:1,edit:1,report:1},
+  guru:{views:['dash','barang','kategori','kondisi','lokasi','sekolah']},
+  umum:{views:['publik']}
+};
+PERM.dosen=Object.assign({},PERM.admin);
+var VIEWS={
+  dash:{t:'Dashboard',d:'Ringkasan jumlah barang inventaris dan kondisinya.',i:'dash'},
+  barang:{t:'Data Barang',d:'Kelola dan lihat daftar seluruh barang inventaris.',i:'barang'},
+  kategori:{t:'Kategori Barang',d:'Pengelompokan barang berdasarkan jenisnya.',i:'kategori'},
+  kondisi:{t:'Kondisi Barang',d:'Barang dalam kondisi baik, rusak ringan, dan rusak berat.',i:'kondisi'},
+  lokasi:{t:'Lokasi Barang',d:'Tempat penyimpanan setiap barang.',i:'lokasi'},
+  sekolah:{t:'Profil Sekolah',d:'Identitas sekolah, daftar ruangan, dan penanggung jawabnya.',i:'sekolah'},
+  laporan:{t:'Laporan Inventaris',d:'Rekapitulasi data inventaris, siap dicetak atau diunduh.',i:'laporan'},
+  pengguna:{t:'Manajemen Pengguna',d:'Kelola akun dan hak akses pengguna.',i:'pengguna'},
+  riwayat:{t:'Riwayat Aktivitas',d:'Catatan pengelolaan dan perubahan data.',i:'riwayat'},
+  publik:{t:'Informasi Inventaris',d:'Informasi inventaris sekolah yang bersifat publik.',i:'publik'}
+};
+var ICONS={
+  dash:'<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  barang:'<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
+  kategori:'<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  kondisi:'<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
+  lokasi:'<path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  laporan:'<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
+  pengguna:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.3 4.5 2.2 4.5 5.3"/>',
+  riwayat:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  sekolah:'<path d="M3 21h18"/><path d="M5 21V9l7-5 7 5v12"/><path d="M9 21v-6h6v6"/><path d="M12 10v2"/>',
+  edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>',
+  trash:'<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>',
+  publik:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
+  dosen:'<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/><path d="M22 9v6"/>',
+  admin:'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  kepsek:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  tu:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M9 12h6M9 16h4"/>',
+  guru:'<path d="M2 5c3-1 6-1 10 1 4-2 7-2 10-1v14c-3-1-6-1-10 1-4-2-7-2-10-1z"/><path d="M12 6v14"/>',
+  umum:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>'
+};
+function ico(n,s){s=s||20;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICONS[n]+'</svg>'}
+
+// ===== Akun pengguna (disimpan sebagai data akun, kata sandi hanya berupa hash) =====
+var UKEY='inventaris-users-v2',AKEY='inventaris-akun-v1',LKEY='inventaris-log-v1';
+var users=[],logs=[],memU=null,memL=null,session=null,fails=0,lockUntil=0,curView='',delName='',pendPerm='';
+function loadJ(k,mem){try{var r=localStorage.getItem(k);if(r){var a=JSON.parse(r);if(a)return a}}catch(e){}return mem?JSON.parse(mem):null}
+function saveUsers(){var s=JSON.stringify(users);memU=s;try{localStorage.setItem(UKEY,s)}catch(e){}}
+function saveLogs(){var s=JSON.stringify(logs);memL=s;try{localStorage.setItem(LKEY,s)}catch(e){}}
+function normEmail(e){return String(e||'').trim().toLowerCase()}
+function validEmail(e){return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)}
+function userById(id){return users.filter(function(u){return u.id===id})[0]}
+function userByEmail(e){e=normEmail(e);return users.filter(function(u){return u.email===e})[0]}
+function newId(){return 'u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+function sha(s){
+  try{if(window.crypto&&crypto.subtle){return crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)).then(function(b){return 's'+Array.from(new Uint8Array(b)).map(function(x){return x.toString(16).padStart(2,'0')}).join('')})}}catch(e){}
+  var h=5381;for(var i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return Promise.resolve('d'+(h>>>0).toString(16));
+}
+function hp(salt,p){return sha('cendekia|'+salt+'|'+p)}
+function initUsers(){
+  var u=loadJ(UKEY,memU);
+  if(Array.isArray(u)&&u.length){users=u;return Promise.resolve()}
+  var old=loadJ(AKEY,null)||{};
+  var defs=[
+    {id:'u-admin',salt:'admin',nama:'Rudi Hartono, S.Kom.',email:'admin@cendekia.sch.id',role:'admin',pw:'Admin@2026',old:old.admin},
+    {id:'u-kepsek',salt:'kepsek',nama:'Drs. H. Ahmad Fauzi, M.Pd.',email:'kepsek@cendekia.sch.id',role:'kepsek',pw:'Kepsek@2026',old:old.kepsek},
+    {id:'u-tu',salt:'u-tu',nama:'Dian Kusumawati, S.E.',email:'tu@cendekia.sch.id',role:'tu',pw:'StafTU@2026'},
+    {id:'u-guru',salt:'u-guru',nama:'Hendra Wijaya, S.Pd.',email:'guru@cendekia.sch.id',role:'guru',pw:'Guru@2026'}];
+  return Promise.all(defs.map(function(d){return d.old&&d.old.hash?Promise.resolve(d.old.hash):hp(d.salt,d.pw)})).then(function(h){
+    users=defs.map(function(d,i){return{id:d.id,salt:d.salt,nama:d.nama,email:d.email,role:d.role,hash:h[i],rec:(d.old&&d.old.rec)||null,changed:!!(d.old&&d.old.changed),aktif:true,dibuat:today()}});
+    saveUsers();
+  });
+}
+// peran selalu dibaca dari data akun, bukan dari pilihan di halaman login
+function sess(){if(!session)return null;var u=userById(session.id);if(!u||!u.aktif){session=null;setTimeout(logout,0);return null}return u}
+function curRole(){var u=sess();return u?u.role:null}
+function can(a){var r=curRole();return !!r&&!!PERM[r]&&!!PERM[r][a]}
+function canView(v){var r=curRole();return !!r&&PERM[r].views.indexOf(v)>-1}
+
+// ===== Riwayat aktivitas =====
+function logAct(aksi,detail,u){
+  u=u||(session&&userById(session.id));
+  logs.unshift({t:new Date().toISOString(),nama:u?u.nama:'-',role:u?u.role:'-',aksi:aksi,detail:detail||''});
+  if(logs.length>500)logs.length=500;saveLogs();
+  if(canView('riwayat'))renderLog();
+}
+function fmtWaktu(t){try{return new Date(t).toLocaleString('id-ID',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return t}}
+function renderLog(){
+  var rows=logs.slice(0,200);
+  $('logBody').innerHTML=rows.map(function(l){
+    return '<tr><td style="white-space:nowrap">'+esc(fmtWaktu(l.t))+'</td><td>'+esc(l.nama)+'</td><td><span class="pill rl-'+esc(l.role)+'">'+esc(ROLES[l.role]||l.role)+'</span></td><td><b>'+esc(l.aksi)+'</b></td><td>'+esc(l.detail)+'</td></tr>';
+  }).join('');
+  $('logEmpty').hidden=rows.length>0;
+}
+
+// ===== Status tampilan, navigasi =====
+function setState(s){document.body.setAttribute('data-s',s);window.scrollTo(0,0);syncPubNav()}
+function syncPubNav(){
+  var inn=!!sess();
+  $('pLogin').hidden=inn;$('pReg').hidden=inn;$('pApp').hidden=!inn;$('pOut').hidden=!inn;
+  $('heroBtns').innerHTML=inn?'<button class="btn cream lg" type="button" id="hApp">Kembali ke Aplikasi</button>':'<button class="btn cream lg" type="button" id="hLogin">Login</button><button class="btn outline lg" type="button" id="hReg">Daftar Akun</button>';
+}
+function applyRole(){var b=document.body;['add','edit','del','seed','report','users'].forEach(function(a){b.classList.toggle('can-'+a,can(a))})}
+function buildNav(){
+  var r=curRole();if(!r){$('nav').innerHTML='';return}
+  $('nav').innerHTML=PERM[r].views.map(function(v){return '<button type="button" data-v="'+v+'" title="'+esc(VIEWS[v].d)+'">'+ico(VIEWS[v].i,18)+'<span>'+esc(VIEWS[v].t)+'</span></button>'}).join('');
+}
+function go(v){
+  var r=curRole();if(!r)return;if(!canView(v))v=PERM[r].views[0];
+  document.querySelectorAll('.view').forEach(function(s){s.classList.toggle('on',s.id==='v-'+v)});
+  document.querySelectorAll('#nav button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-v')===v)});
+  curView=v;window.scrollTo(0,0);
+}
+$('nav').addEventListener('click',function(e){var b=e.target.closest('button[data-v]');if(b)go(b.getAttribute('data-v'))});
+document.querySelectorAll('.vhead[data-v]').forEach(function(el){var v=VIEWS[el.getAttribute('data-v')];el.innerHTML='<div class="ic">'+ico(v.i,24)+'</div><div><h2>'+esc(v.t)+'</h2><p>'+esc(v.d)+'</p></div>'});
+document.querySelectorAll('.logoslot').forEach(function(el){el.innerHTML=LOGO_SVG});
+
+// ===== Halaman awal publik =====
+var TUJUAN=['Mencatat seluruh barang milik sekolah secara rapi dan terpusat.','Memantau jumlah dan kondisi barang secara berkala.','Menyediakan laporan inventaris yang siap dicetak atau diarsipkan.'];
+var MANFAAT=['Data barang lebih akurat dan mudah dicari.','Barang yang rusak cepat diketahui untuk diperbaiki atau diganti.','Perencanaan pengadaan barang menjadi lebih tepat.','Pimpinan dapat mengawasi inventaris kapan saja.','Informasi inventaris tersedia bagi pengguna umum secara terbatas.'];
+var USERINFO=[
+  ['admin','Admin','Mengelola teknis aplikasi dan seluruh data inventaris, termasuk akun dan hak akses pengguna.','Akses penuh'],
+  ['kepsek','Kepala Sekolah','Mengawasi, memantau, dan mengevaluasi inventaris lewat data dan laporan. Hanya melihat, tidak mengubah data.','Memantau'],
+  ['tu','Staf Administrasi/Tata Usaha','Menginput, menambah, dan memperbarui data barang, serta membuat dan melihat laporan.','Input data'],
+  ['guru','Guru','Melihat daftar barang, kategori, kondisi, dan lokasi inventaris. Tidak dapat mengubah data.','Hanya melihat'],
+  ['umum','Pengguna Umum','Komite sekolah, pengawas, dan pihak luar lain yang memerlukan informasi. Mendaftar mandiri dan hanya melihat informasi inventaris yang bersifat publik.','Informasi publik']];
+var CHIPS={admin:['Kelola data barang','Kelola akun','Lihat riwayat'],kepsek:['Pantau dashboard','Lihat laporan','Cetak dan PDF'],tu:['Tambah barang','Ubah data','Buat laporan'],guru:['Lihat data barang','Lihat kondisi','Lihat lokasi'],umum:['Daftar mandiri','Lihat daftar barang','Cari barang']};
+var SEMUA='Semua pengguna sekolah';
+var KOMPONEN=[
+  ['dash','Dashboard','Menampilkan ringkasan jumlah barang inventaris dan jumlah per kondisi.',SEMUA],
+  ['barang','Data Barang','Mengelola dan menampilkan daftar barang, lengkap dengan pencarian dan filter.',SEMUA],
+  ['kategori','Kategori Barang','Mengelompokkan barang berdasarkan jenisnya, misalnya perlengkapan kelas atau elektronik.',SEMUA],
+  ['kondisi','Kondisi Barang','Menampilkan kondisi barang: baik, rusak ringan, dan rusak berat.',SEMUA],
+  ['lokasi','Lokasi Barang','Menampilkan tempat penyimpanan barang di lingkungan sekolah.',SEMUA],
+  ['laporan','Laporan Inventaris','Menampilkan rekapitulasi data inventaris, dapat dicetak atau diunduh sebagai PDF.','Admin, Kepala Sekolah, Staf TU'],
+  ['pengguna','Manajemen Pengguna','Mengelola akun dan hak akses pengguna.','Khusus Admin'],
+  ['riwayat','Riwayat Aktivitas','Menampilkan aktivitas pengelolaan dan perubahan data.','Admin dan Kepala Sekolah']];
+var PANDUAN=[
+  ['admin','Login Warga Sekolah','Untuk Admin, Kepala Sekolah, Staf TU, dan Guru.','Satu pintu masuk. Setelah login, menu dan fitur menyesuaikan peran pada akun. Akun dibuat oleh Admin sekolah.',['Admin','Kepala Sekolah','Staf TU','Guru'],'Akun dari Admin'],
+  ['dosen','Login Dosen Penguji','Khusus dosen pemeriksa tugas.','Akun demo tersedia di halaman login. Akses mencakup seluruh fitur agar mudah diperiksa.',['Dosen Penguji'],'Akun demo'],
+  ['umum','Login Pengguna Umum','Untuk komite sekolah, pengawas, dan pihak luar lainnya.','Daftar sendiri lewat tombol Daftar Akun dengan nama, email aktif, dan password buatan sendiri.',['Pengguna Umum'],'Daftar sendiri']];
+var LANGKAH=['Klik tombol <b>Login</b> di bagian atas halaman.','Pilih jenis pengguna yang sesuai.','Isi email dan kata sandi, lalu klik <b>Masuk</b>.','Lupa kata sandi? Klik <b>Lupa kata sandi?</b> lalu isi email dan kode pemulihan, atau minta Admin mengatur ulang.'];
+var SECID={'Tujuan dan Manfaat':'tujuan','Siapa yang Dapat Menggunakan':'pengguna','Panduan Login':'panduan','Komponen Aplikasi':'komponen'};
+function sec(cls,judul,lead,inner){return '<section class="psec '+cls+'" id="'+(SECID[judul]||'')+'"><div class="wrap"><div class="shead"><h3>'+judul+'</h3><p class="lead">'+lead+'</p></div>'+inner+'</div></section>'}
+function buildPub(){
+  var h=stripHtml()+sec('','Tujuan dan Manfaat','InventarisKu membantu sekolah menjaga aset tetap tertata, terpantau, dan mudah dilaporkan.',
+    '<div class="cards c2 tm"><div class="pc dark"><div class="ic">'+ico('kondisi')+'</div><h4>Tujuan</h4><ul class="chk">'+TUJUAN.map(function(t){return '<li>'+esc(t)+'</li>'}).join('')+'</ul></div>'
+    +'<div class="pc"><div class="ic">'+ico('dash')+'</div><h4>Manfaat</h4><ul class="chk">'+MANFAAT.map(function(t){return '<li>'+esc(t)+'</li>'}).join('')+'</ul></div></div>');
+  function rc(u,cls){return '<div class="pc role r-'+u[0]+(cls?' '+cls:'')+'"><div class="ic">'+ico(u[0])+'</div><div class="rb"><h4>'+esc(u[1])+'</h4><p>'+esc(u[2])+'</p></div><ul class="chips">'+CHIPS[u[0]].map(function(c){return '<li>'+esc(c)+'</li>'}).join('')+'</ul><span class="tag">'+esc(u[3])+'</span></div>'}
+  h+=sec('alt','Siapa yang Dapat Menggunakan','Aplikasi memiliki lima jenis pengguna. Warga sekolah memakai akun dari Admin, sedangkan pihak luar mendaftar sendiri.',
+    '<div class="gl2"><span>Warga sekolah</span><em>Akun dibuat oleh Admin</em></div><div class="cards rl4">'+USERINFO.slice(0,4).map(function(u){return rc(u)}).join('')+'</div>'
+    +'<div class="gl2"><span>Pihak luar</span><em>Mendaftar sendiri tanpa izin Admin</em></div>'+rc(USERINFO[4],'wide'));
+  h+=sec('','Panduan Login','Pilih pintu masuk sesuai jenis pengguna. Hak akses ditentukan oleh peran pada akun, bukan oleh pintu yang dipilih.',
+    '<div class="cards c3 gates">'+PANDUAN.map(function(g,i){return '<div class="gt g'+i+'"><div class="gh"><div class="ic">'+ico(g[0],26)+'</div><div><h4>'+esc(g[1])+'</h4><span class="gtag">'+esc(g[5])+'</span></div></div><div class="gb"><p><b>'+esc(g[2])+'</b></p><p>'+esc(g[3])+'</p><div class="rc">'+g[4].map(function(c){return '<span>'+esc(c)+'</span>'}).join('')+'</div></div></div>'}).join('')+'</div>'
+    +'<ol class="stepper">'+LANGKAH.map(function(t,i){return '<li><i>'+(i+1)+'</i><span>'+t+'</span></li>'}).join('')+'</ol>');
+  h+=sec('alt','Komponen Aplikasi','Penjelasan fungsi setiap menu yang tersedia setelah login, sesuai hak akses pengguna.',
+    '<div class="cards cc">'+KOMPONEN.map(function(k){return '<div class="comp"><div class="ic">'+ico(k[0],26)+'</div><h4>'+esc(k[1])+'</h4><p>'+esc(k[2])+'</p><span class="tag">Akses: '+esc(k[3])+'</span></div>'}).join('')+'</div>');
+  h+='<section class="pcta"><div class="wrap"><div class="cb"><h3>Mulai menggunakan InventarisKu</h3><p>Pihak sekolah masuk dengan akun yang diberikan. Pengguna umum dapat mendaftar sendiri.</p><div class="pbtns" id="ctaBtns"></div></div></div></section>';
+  $('pubBody').innerHTML=h;syncCta();buildHeroPrev();buildChrome();
+}
+function syncCta(){
+  var inn=!!sess();
+  $('ctaBtns').innerHTML=inn?'<button class="btn cream" type="button" id="cApp">Kembali ke Aplikasi</button>':'<button class="btn cream" type="button" id="cLogin">Login</button><button class="btn outline" type="button" id="cReg">Daftar Akun</button>';
+}
+document.addEventListener('click',function(e){
+  var id=e.target.closest('button')&&e.target.closest('button').id;if(!id)return;
+  if(id==='pLogin'||id==='hLogin'||id==='cLogin')openAuth('choose');
+  else if(id==='pReg'||id==='hReg'||id==='cReg')openAuth('reg');
+  else if(id==='pApp'||id==='hApp'||id==='cApp'){if(sess()){setState('in');go(curView||PERM[curRole()].views[0])}}
+  else if(id==='pOut')logout();
+});
+var oldSync=syncPubNav;syncPubNav=function(){oldSync();if($('ctaBtns'))syncCta()};
+
+// ===== Halaman login dan daftar =====
+var GROUPS={
+  sekolah:{t:'Login Warga Sekolah',sub:'Admin, Kepala Sekolah, Staf TU, dan Guru',tag:'Akun dari Admin',d:'Satu pintu masuk untuk seluruh pihak sekolah. Gunakan email dan kata sandi dari Admin.',roles:['admin','kepsek','tu','guru'],ic:'admin',reg:false,info:'Menu dan fitur menyesuaikan peran akun Anda. Admin: semua fitur dan kelola akun. Kepala Sekolah: memantau dan melihat laporan. Staf TU: tambah dan ubah data barang. Guru: hanya melihat data. Akun dibuat oleh Admin.'},
+  dosen:{t:'Login Dosen Penguji',sub:'Khusus pemeriksa tugas',tag:'Akun demo',d:'Pintu khusus untuk dosen yang memeriksa aplikasi ini.',roles:['dosen'],ic:'dosen',reg:false,info:'Akun dosen memiliki akses ke seluruh menu dan fitur (tambah, ubah, hapus, laporan, pengguna, riwayat) agar semua fungsi aplikasi dapat diperiksa. Gunakan akun demo di bawah ini.'},
+  umum:{t:'Login Pengguna Umum',sub:'Komite, pengawas, dan pihak luar lainnya',tag:'Daftar sendiri',d:'Gunakan email pribadi dan kata sandi yang Anda buat sendiri.',roles:['umum'],ic:'umum',reg:true,info:'Bebas untuk siapa saja: daftar sendiri dengan email aktif Anda (Gmail, Yahoo, email sekolah, dan lainnya), tanpa perlu izin Admin. Pengguna umum hanya melihat informasi inventaris yang bersifat publik.'}};
+var grp='sekolah';
+$('pickList').innerHTML=Object.keys(GROUPS).map(function(k){var g=GROUPS[k];return '<button type="button" class="pickb" data-g="'+k+'"><span class="ic">'+ico(g.ic,22)+'</span><span class="pt"><b>'+esc(g.t)+'</b><span>'+esc(g.sub)+'</span></span><em class="ptag">'+esc(g.tag||'')+'</em></button>'}).join('');
+function openAuth(mode,g){
+  setState('auth');['aChoose','aLogin','aReg'].forEach(function(id){$(id).hidden=true});
+  $('loginErr').textContent='';$('regErr').textContent='';
+  if(mode==='choose'){$('aChoose').hidden=false}
+  else if(mode==='login'){
+    grp=g||grp;var G=GROUPS[grp];$('aLTitle').textContent=G.t;$('aLIcon').innerHTML=ico(G.ic,26);$('aLIcon').setAttribute('data-grp',grp);$('aLDesc').textContent=G.d;$('aLInfo').textContent=G.info;$('aRegLink').hidden=!G.reg;
+    fillDemo();fillRole();$('lEmail').value='';$('lPass').value='';$('lPass').type='password';$('lShow').textContent='Lihat';$('aLogin').hidden=false;$('lEmail').focus();
+  }else{$('rNama').value='';$('rEmail').value='';$('rPass').value='';$('rPass').type='password';$('rShow').textContent='Lihat';$('aReg').hidden=false;$('rNama').focus()}
+}
+$('pickList').addEventListener('click',function(e){var b=e.target.closest('button[data-g]');if(b)openAuth('login',b.getAttribute('data-g'))});
+$('aHome').addEventListener('click',function(){setState('pub')});$('rHome').addEventListener('click',function(){setState('pub')});
+$('aBack').addEventListener('click',function(){openAuth('choose')});
+$('aToReg').addEventListener('click',function(){openAuth('reg')});
+$('rToLogin').addEventListener('click',function(){openAuth('login','umum')});
+function toggleShow(btn,inp){btn.addEventListener('click',function(){var s=inp.type==='password';inp.type=s?'text':'password';btn.textContent=s?'Sembunyi':'Lihat'})}
+toggleShow($('lShow'),$('lPass'));toggleShow($('rShow'),$('rPass'));
+
+function lockLeft(){var n=Date.now();return n<lockUntil?Math.ceil((lockUntil-n)/1000):0}
+function failed(el,msg){
+  fails++;
+  if(fails>=5){lockUntil=Date.now()+30000;fails=0;el.textContent='Terlalu banyak percobaan salah. Tunggu 30 detik.'}
+  else el.textContent=msg+' Percobaan '+fails+' dari 5.';
+}
+$('loginForm').addEventListener('submit',function(e){
+  e.preventDefault();var err=$('loginErr');err.textContent='';
+  var lk=lockLeft();if(lk){err.textContent='Terlalu banyak percobaan. Coba lagi dalam '+lk+' detik.';return}
+  var em=normEmail($('lEmail').value),p=$('lPass').value;
+  if(grp==='sekolah'&&!roleSel){err.textContent='Pilih peran Anda terlebih dahulu: Admin, Kepala Sekolah, Staf TU, atau Guru.';return}
+  if(!validEmail(em)){err.textContent='Masukkan alamat email yang valid.';return}
+  if(!p){err.textContent='Kata sandi wajib diisi.';return}
+  if(!users.length){err.textContent='Sedang menyiapkan, coba lagi sebentar.';return}
+  var u=userByEmail(em);
+  hp(u?u.salt:'-',p).then(function(h){
+    if(!(u&&u.hash===h)){failed(err,'Email atau kata sandi salah.');$('lPass').value='';$('lPass').focus();return}
+    if(!u.aktif){err.textContent='Akun ini dinonaktifkan. Hubungi Admin sekolah.';return}
+    if(GROUPS[grp].roles.indexOf(u.role)<0){err.textContent='Akun ini tidak termasuk "'+GROUPS[grp].t+'". Kembali dan pilih jenis login yang sesuai.';return}
+    if(grp==='sekolah'&&u.role!==roleSel){err.textContent='Akun ini terdaftar sebagai '+ROLES[u.role]+', bukan '+ROLES[roleSel]+'. Pilih peran yang sesuai.';return}
+    fails=0;$('lPass').value='';enter(u);
+  });
+});
+$('regForm').addEventListener('submit',function(e){
+  e.preventDefault();var er=$('regErr');er.textContent='';
+  var nama=$('rNama').value.trim().replace(/\s+/g,' '),em=normEmail($('rEmail').value),p=$('rPass').value;
+  if(nama.length<3){er.textContent='Nama lengkap wajib diisi (minimal 3 huruf).';return}
+  if(!validEmail(em)){er.textContent='Masukkan alamat email aktif yang valid.';return}
+  if(p.length<8){er.textContent='Password minimal 8 karakter.';return}
+  if(!users.length){er.textContent='Sedang menyiapkan, coba lagi sebentar.';return}
+  if(userByEmail(em)){er.textContent='Email ini sudah terdaftar. Silakan masuk.';return}
+  var id=newId();
+  hp(id,p).then(function(h){
+    // peran selalu Pengguna Umum; formulir tidak memiliki kolom peran
+    var u={id:id,salt:id,nama:nama,email:em,role:'umum',hash:h,rec:null,changed:true,aktif:true,dibuat:today()};
+    users.push(u);saveUsers();logAct('Pendaftaran akun','Pengguna umum: '+em,u);enter(u);
+  });
+});
+function enter(u){
+  session={id:u.id};applyRole();
+  $('uName').textContent=u.nama;$('uRole').textContent=ROLES[u.role]+' \u00b7 '+ROLE_NOTE[u.role];
+  buildNav();render();go(PERM[u.role].views[0]);setState('in');
+  logAct('Masuk ke aplikasi','',u);toast('Selamat datang, '+u.nama);
+  if(!u.rec)issueCode(u.id).then(function(c){showCode(u.id,c)});
+  if(!u.changed)setTimeout(function(){toast('Kata sandi Anda masih dari Admin atau bawaan. Segera ganti lewat tombol Akun Saya.')},3600);
+}
+function logout(){
+  if(session)logAct('Keluar dari aplikasi');
+  session=null;var b=document.body;['add','edit','del','seed','report','users'].forEach(function(a){b.classList.remove('can-'+a)});
+  clearForm();exitEdit();$('q').value='';$('fKat').value='';$('fKon').value='';$('fLok').value='';closeModal();
+  ['pwModal','usrModal','fgModal'].forEach(function(id){$(id).classList.remove('on')});
+  render();curView='';setState('pub');
+}
+$('btnOut').addEventListener('click',logout);
+$('btnHome').addEventListener('click',function(){setState('pub')});
+
+// ===== Akun saya dan kode pemulihan =====
+function genCode(){
+  var al='ABCDEFGHJKMNPQRSTUVWXYZ23456789',a=new Uint8Array(12),i,c='';
+  if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(a);else for(i=0;i<12;i++)a[i]=Math.floor(Math.random()*256);
+  for(i=0;i<12;i++){c+=al.charAt(a[i]%al.length);if(i%4===3&&i<11)c+='-'}
+  return c;
+}
+function normCode(c){return String(c).toUpperCase().replace(/[^A-Z0-9]/g,'')}
+function issueCode(id){var u=userById(id),c=genCode();return hp('rec|'+u.salt,normCode(c)).then(function(h){u.rec=h;saveUsers();return c})}
+function showCode(id,c){var u=userById(id);$('recFor').textContent=u?u.nama+' ('+u.email+')':'';$('recCode').textContent=c;$('recModal').classList.add('on');$('recOk').focus()}
+$('recOk').addEventListener('click',function(){$('recModal').classList.remove('on');$('recCode').textContent=''});
+$('recCopy').addEventListener('click',function(){
+  var c=$('recCode').textContent;
+  try{navigator.clipboard.writeText(c).then(function(){toast('Kode disalin')},function(){toast('Salin manual: blok kode lalu salin')})}catch(e){toast('Salin manual: blok kode lalu salin')}
+});
+$('btnPw').addEventListener('click',function(){
+  var u=sess();if(!u)return;
+  $('pwWho').textContent=u.nama+' ('+u.email+') \u00b7 '+ROLES[u.role];
+  ['pwOld','pwNew','pwNew2'].forEach(function(id){$(id).value=''});$('pwErr').textContent='';
+  $('pwModal').classList.add('on');$('pwOld').focus();
+});
+$('pwCancel').addEventListener('click',function(){$('pwModal').classList.remove('on')});
+$('pwModal').addEventListener('click',function(e){if(e.target===$('pwModal'))$('pwModal').classList.remove('on')});
+$('pwRec').addEventListener('click',function(){var u=sess();if(!u)return;issueCode(u.id).then(function(c){logAct('Buat kode pemulihan baru');showCode(u.id,c)})});
+$('pwForm').addEventListener('submit',function(e){
+  e.preventDefault();var u=sess();if(!u)return;
+  var n=$('pwNew').value,n2=$('pwNew2').value,er=$('pwErr');
+  if(n.length<8){er.textContent='Kata sandi baru minimal 8 karakter.';return}
+  if(n!==n2){er.textContent='Konfirmasi kata sandi tidak sama.';return}
+  hp(u.salt,$('pwOld').value).then(function(h){
+    if(h!==u.hash){er.textContent='Kata sandi lama salah.';return}
+    return hp(u.salt,n).then(function(nh){u.hash=nh;u.changed=true;saveUsers();logAct('Ubah kata sandi sendiri');$('pwModal').classList.remove('on');toast('Kata sandi berhasil diubah')});
+  });
+});
+
+// ===== Lupa kata sandi (email + kode pemulihan) =====
+$('btnLupa').addEventListener('click',function(){
+  ['fgCode','fgNew','fgNew2'].forEach(function(id){$(id).value=''});$('fgErr').textContent='';$('fgEmail').value=$('lEmail').value;
+  $('fgModal').classList.add('on');$(($('fgEmail').value?'fgCode':'fgEmail')).focus();
+});
+$('fgCancel').addEventListener('click',function(){$('fgModal').classList.remove('on')});
+$('fgModal').addEventListener('click',function(e){if(e.target===$('fgModal'))$('fgModal').classList.remove('on')});
+$('fgForm').addEventListener('submit',function(e){
+  e.preventDefault();var er=$('fgErr');er.textContent='';
+  var em=normEmail($('fgEmail').value),code=normCode($('fgCode').value),n=$('fgNew').value,n2=$('fgNew2').value;
+  if(!users.length){er.textContent='Sedang menyiapkan, coba lagi sebentar.';return}
+  var lk=lockLeft();if(lk){er.textContent='Terlalu banyak percobaan. Coba lagi dalam '+lk+' detik.';return}
+  if(!validEmail(em)){er.textContent='Masukkan email akun yang valid.';return}
+  if(!code){er.textContent='Kode pemulihan wajib diisi.';return}
+  if(n.length<8){er.textContent='Kata sandi baru minimal 8 karakter.';return}
+  if(n!==n2){er.textContent='Konfirmasi kata sandi tidak sama.';return}
+  var u=userByEmail(em);
+  hp('rec|'+(u?u.salt:'-'),code).then(function(h){
+    if(!(u&&u.rec&&u.rec===h)){failed(er,'Email atau kode pemulihan tidak cocok.');return}
+    if(!u.aktif){er.textContent='Akun ini dinonaktifkan. Hubungi Admin sekolah.';return}
+    fails=0;
+    return hp(u.salt,n).then(function(nh){
+      u.hash=nh;u.changed=true;saveUsers();logAct('Atur ulang kata sandi (lupa kata sandi)',u.email,u);
+      return issueCode(u.id).then(function(c){$('fgModal').classList.remove('on');showCode(u.id,c);toast('Kata sandi berhasil diatur ulang. Simpan kode pemulihan yang baru.')});
+    });
+  });
+});
+
+var DEMOACC={
+  sekolah:[],
+  dosen:[['Dosen Penguji','dosen@cendekia.sch.id','Dosen@2026']],
+  umum:[]};
+function fillDemo(){
+  var a=DEMOACC[grp]||[],b=$('demoBox');
+  b.hidden=(grp==='sekolah');if(grp==='sekolah'){b.innerHTML='';return}
+  if(!a.length){b.innerHTML='<h5>Belum punya akun?</h5><p>Klik Daftar Akun di bawah, isi nama, email aktif apa saja, dan kata sandi buatan sendiri. Setelah itu langsung bisa masuk.</p>';return}
+  b.innerHTML='<h5>Akun demo untuk pemeriksaan</h5>'+a.map(function(x,i){return '<div class="dr"><div><b>'+esc(x[0])+'</b><span>'+esc(x[1])+'</span></div><button type="button" data-d="'+i+'">Pakai akun ini</button></div>'}).join('')+'<p>Klik tombol untuk mengisi email dan kata sandi otomatis, lalu tekan Masuk.</p>';
+}
+$('demoBox').addEventListener('click',function(e){var b=e.target.closest('button[data-d]');if(!b)return;var x=DEMOACC[grp][+b.getAttribute('data-d')];$('lEmail').value=x[1];$('lPass').value=x[2];$('lPass').focus()});
+
+document.addEventListener('click',function(e){var a=e.target.closest('a[data-go]');if(!a)return;e.preventDefault();var t=$(a.getAttribute('data-go'));if(t)t.scrollIntoView({behavior:'smooth',block:'start'})});
+
+var roleSel='',ROLEPICK=[['admin','Admin'],['kepsek','Kepala Sekolah'],['tu','Staf TU'],['guru','Guru']];
+var ROLEHINT={admin:'Akun Admin dari sekolah',kepsek:'Akun Kepala Sekolah dari sekolah',tu:'Akun Staf TU dari sekolah',guru:'Akun Guru dari sekolah'};
+function fillRole(){
+  roleSel='';var el=$('rolePick');el.hidden=(grp!=='sekolah');
+  if(grp!=='sekolah'){el.innerHTML='';return}
+  el.innerHTML='<div class="rpl">Masuk sebagai</div><div class="rpg">'+ROLEPICK.map(function(x){return '<button type="button" class="rpb" data-r="'+x[0]+'" aria-pressed="false"><span class="ri">'+ico(x[0],20)+'</span><span>'+esc(x[1])+'</span></button>'}).join('')+'</div>';
+}
+$('rolePick').addEventListener('click',function(e){
+  var bt=e.target.closest('button[data-r]');if(!bt)return;
+  roleSel=bt.getAttribute('data-r');
+  document.querySelectorAll('#rolePick .rpb').forEach(function(x){var on=x===bt;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on?'true':'false')});
+  $('loginErr').textContent='';$('lEmail').placeholder='Email '+ROLES[roleSel];$('lEmail').focus();
+});
+
+// ===== Profil sekolah, ruangan, dan atribut barang =====
+var PKEY='inventaris-profil-v1',RKEY='inventaris-ruang-v1',XKEY='inventaris-extra-v1';
+var profil=null,rooms=[],memP=null,memR=null,roomId=null;
+var SUMBER={B:'Dana BOS',H:'Hibah Pemerintah',K:'Komite Sekolah',D:'APBD (Dinas Pendidikan)',A:'Sumbangan Alumni'};
+var META={
+'Meja Siswa':['Produk Lokal (kayu jati)',2019,'B'],'Kursi Siswa':['Produk Lokal (besi dan kayu)',2019,'B'],'Meja Guru':['Produk Lokal',2019,'B'],'Kursi Guru':['Produk Lokal',2019,'B'],
+'Papan Tulis':['Sakura Whiteboard',2018,'B'],'Jam Dinding':['Seiko',2021,'K'],'Lemari Kelas':['Brother Furniture',2019,'B'],'Tempat Sampah':['Lion Star',2022,'B'],
+'Komputer':['Lenovo ThinkCentre',2021,'H'],'Laptop':['Asus Vivobook',2023,'B'],'Printer':['Epson L3210',2022,'B'],'Scanner':['Canon LiDE 300',2018,'B'],
+'Meja Kantor':['Modera',2020,'D'],'Kursi Kantor':['Chitose',2020,'D'],'Lemari Arsip':['Brother Furniture',2017,'D'],'Mesin Fotokopi':['Ricoh MP 2014',2016,'D'],
+'Mikroskop':['Olympus CX23',2019,'H'],'Tabung Reaksi':['Pyrex',2022,'B'],'Gelas Ukur':['Pyrex',2022,'B'],'Model Kerangka Manusia':['Somso',2017,'H'],
+'Meja Laboratorium':['Produk Lokal (tahan asam)',2019,'H'],'Kursi Laboratorium':['Produk Lokal',2019,'H'],
+'Rak Buku':['Produk Lokal',2018,'B'],'Buku Pelajaran':['Berbagai penerbit (Kurikulum Merdeka)',2024,'B'],'Meja Baca':['Produk Lokal',2018,'B'],'Kursi Baca':['Produk Lokal',2018,'B'],
+'Komputer Perpustakaan':['HP ProDesk',2021,'H'],'Lemari Buku':['Brother Furniture',2018,'B'],
+'Proyektor':['Epson EB-X06',2022,'B'],'Speaker':['JBL PartyBox',2022,'K'],'Mikrofon':['Shure',2022,'K'],'Televisi':['Samsung 43 inci',2021,'K'],
+'Kipas Angin':['Maspion',2019,'B'],'AC':['Daikin 1 PK',2020,'D'],'Kamera CCTV':['Hikvision',2023,'B'],
+'Bola Sepak':['Molten',2023,'B'],'Bola Voli':['Mikasa',2023,'B'],'Bola Basket':['Spalding',2023,'B'],'Net Voli':['Yonex',2019,'B'],'Raket Badminton':['Yonex Astrox',2023,'B'],'Matras Olahraga':['Produk Lokal',2022,'B'],
+'Sapu':['Lion Star',2024,'B'],'Pel Lantai':['Gagang Stainless',2024,'B'],'Ember':['Lion Star',2024,'B'],'Tempat Sampah Besar':['Lion Star',2022,'B'],'Sekop Sampah':['Lion Star',2024,'B'],'Kemoceng':['Produk Lokal',2024,'B']};
+// barang tambahan yang lazim di SMA: [nama, indeks kategori, jumlah, satuan, lokasi, merek, tahun, sumber, kondisi]
+var EXTRA=[
+['Papan Pengumuman',0,6,'unit','Ruang Kelas X-XII','Produk Lokal',2021,'B','Baik'],
+['Telepon Kantor (PABX)',1,3,'unit','Ruang Tata Usaha','Panasonic',2020,'D','Baik'],
+['Brankas',1,1,'unit','Ruang Tata Usaha','Daichiban',2018,'D','Baik'],
+['Filing Cabinet',1,6,'unit','Ruang Arsip','Brother Furniture',2019,'D','Baik'],
+['Pembakar Spiritus',2,10,'buah','Laboratorium IPA','Pyrex',2022,'B','Baik'],
+['Neraca Ohauss',2,5,'unit','Laboratorium IPA','Ohaus',2019,'H','Baik'],
+['Jangka Sorong',2,10,'buah','Laboratorium IPA','Mitutoyo',2019,'H','Baik'],
+['Lemari Alat Laboratorium',2,3,'unit','Laboratorium IPA','Produk Lokal',2019,'H','Baik'],
+['Buku Referensi dan Kamus',3,80,'buku','Perpustakaan','Berbagai penerbit',2023,'B','Baik'],
+['Rak Majalah',3,2,'unit','Perpustakaan','Produk Lokal',2018,'B','Baik'],
+['Access Point WiFi',4,8,'unit','Area Sekolah','TP-Link',2023,'B','Baik'],
+['Layar Proyektor',4,6,'unit','Ruang Multimedia','Screenview',2022,'B','Baik'],
+['Dispenser',4,4,'unit','Ruang Guru','Sanken',2020,'K','Rusak Ringan'],
+['Bola Futsal',5,4,'buah','Gudang Olahraga','Specs',2023,'B','Baik'],
+['Meja Tenis Meja',5,1,'unit','Aula','Butterfly',2021,'K','Baik'],
+['Bet Tenis Meja',5,8,'pasang','Gudang Olahraga','Butterfly',2021,'K','Baik'],
+['Keset',6,10,'buah','Gudang Kebersihan','Produk Lokal',2024,'B','Baik']];
+var PROFIL_DEF={nama:'SMA Cendekia Nusantara',npsn:'20512345',akreditasi:'A (Unggul)',alamat:'Jl. Pendidikan No. 15, Kelurahan Cendekia',kota:'Kota Cendekia',telp:'(021) 555-0123',email:'info@cendekia.sch.id',ta:'2026/2027',
+  kepsek:'Drs. H. Ahmad Fauzi, M.Pd.',kepsekNip:'19680412 199403 1 005',ttd2j:'Wakil Kepala Sekolah Bidang Sarana dan Prasarana',ttd2n:'Budi Santoso, S.Pd.',ttd2nip:'19800721 200604 1 012'};
+var ROOMS_DEF=[
+['Ruang Kelas X-XII','Ruang Kelas','Budi Santoso, S.Pd.','10 rombongan belajar, kelas X sampai XII'],
+['Ruang Tata Usaha','Ruang Kantor','Agus Prasetyo','Layanan administrasi sekolah'],
+['Ruang Guru','Ruang Kantor','Siti Rahmawati, S.Pd.','Ruang kerja guru dan rapat kecil'],
+['Ruang Kantor','Ruang Kantor','Agus Prasetyo','Kantor pimpinan dan administrasi'],
+['Ruang Arsip','Gudang','Agus Prasetyo','Penyimpanan dokumen dan arsip sekolah'],
+['Laboratorium IPA','Laboratorium','Dewi Lestari, S.Si.','Praktikum Fisika, Kimia, dan Biologi'],
+['Perpustakaan','Perpustakaan','Rina Marlina, S.Pd.','Koleksi buku pelajaran, referensi, dan ruang baca'],
+['Ruang Multimedia','Ruang Khusus','Eko Nugroho, S.Kom.','Pembelajaran berbasis komputer dan presentasi'],
+['Aula','Aula / Serbaguna','Budi Santoso, S.Pd.','Upacara, rapat besar, dan kegiatan sekolah'],
+['Area Sekolah','Lainnya','Budi Santoso, S.Pd.','Halaman, koridor, dan area umum (CCTV, jaringan)'],
+['Gudang Olahraga','Gudang','Hendra Wijaya, S.Pd.','Penyimpanan alat olahraga'],
+['Gudang Kebersihan','Gudang','Slamet Riyadi','Penyimpanan alat kebersihan'],
+['Ruang Kepala Sekolah','Ruang Kantor','Drs. H. Ahmad Fauzi, M.Pd.','Ruang pimpinan sekolah'],
+['Ruang Bimbingan Konseling','Ruang Khusus','Maya Anggraini, S.Psi.','Layanan konseling siswa'],
+['Unit Kesehatan Sekolah (UKS)','Ruang Khusus','Maya Anggraini, S.Psi.','Pertolongan pertama dan pemeriksaan kesehatan'],
+['Musala','Ruang Khusus','Hendra Wijaya, S.Pd.','Tempat ibadah']];
+var RJENIS=['Ruang Kelas','Ruang Kantor','Laboratorium','Perpustakaan','Ruang Khusus','Aula / Serbaguna','Gudang','Lainnya'];
+var PFIELDS=[['nama','Nama Sekolah'],['npsn','NPSN'],['akreditasi','Akreditasi'],['ta','Tahun Ajaran'],['alamat','Alamat'],['kota','Kota'],['telp','Telepon'],['email','Email Sekolah'],['kepsek','Nama Kepala Sekolah'],['kepsekNip','NIP Kepala Sekolah'],['ttd2j','Jabatan Penandatangan Kedua'],['ttd2n','Nama Penandatangan Kedua'],['ttd2nip','NIP Penandatangan Kedua']];
+
+function loadProfil(){var p=loadJ(PKEY,memP);profil=Object.assign({},PROFIL_DEF,p&&typeof p==='object'?p:{})}
+function saveProfil(){var s=JSON.stringify(profil);memP=s;try{localStorage.setItem(PKEY,s)}catch(e){}}
+function loadRooms(){var r=loadJ(RKEY,memR);if(Array.isArray(r)&&r.length){rooms=r;return}
+  rooms=ROOMS_DEF.map(function(x,i){return{id:'r'+String(i+1).padStart(2,'0'),nama:x[0],jenis:x[1],pj:x[2],ket:x[3]}});saveRooms()}
+function saveRooms(){var s=JSON.stringify(rooms);memR=s;try{localStorage.setItem(RKEY,s)}catch(e){}}
+function roomByName(n){n=(n||'').trim().toLowerCase();return rooms.filter(function(r){return r.nama.toLowerCase()===n})[0]}
+function roomPj(n){var r=roomByName(n);return r?r.pj:''}
+function metaFor(nama){var m=META[nama];return m?{merek:m[0],tahun:m[1],sumber:SUMBER[m[2]]}:{merek:'',tahun:'',sumber:''}}
+function buildExtra(list){
+  EXTRA.forEach(function(r,i){
+    var kat=KATS[r[1]];
+    list.push({id:'x'+String(i+1).padStart(3,'0'),kode:nextKode(kat,list),nama:r[0],kategori:kat,jumlah:r[2],satuan:r[3],kondisi:r[8],lokasi:r[4],tanggal:seedDate(i+3),ket:KETC[r[8]],merek:r[5],tahun:r[6],sumber:SUMBER[r[7]],pj:roomPj(r[4])});
+  });
+  return list;
+}
+// data lama: lengkapi atribut baru tanpa mengubah nama, jumlah, kondisi, atau lokasi yang sudah ada
+function migrateData(){
+  var ch=false;
+  data.forEach(function(d){
+    if(d.merek===undefined){
+      var m=/^b\d{3}$/.test(d.id)?metaFor(d.nama):{merek:'',tahun:'',sumber:''};
+      d.merek=m.merek;d.tahun=m.tahun;d.sumber=m.sumber;d.pj=roomPj(d.lokasi);ch=true;
+    }
+    if(typeof d.ket==='string'&&d.ket.indexOf('Data awal (simulasi)')===0){d.ket=KETC[d.kondisi]||'';ch=true}
+  });
+  var done=false;try{done=localStorage.getItem(XKEY)==='1'}catch(e){}
+  if(!done&&data.length){
+    var names={};data.forEach(function(d){names[d.nama.toLowerCase()]=1});
+    var all=buildExtra(data.slice());
+    all.slice(data.length).forEach(function(d){if(!names[d.nama.toLowerCase()]){data.push(d);ch=true}});
+  }
+  try{localStorage.setItem(XKEY,'1')}catch(e){}
+  if(ch)save();
+}
+function metaLine(d){var p=[d.merek,d.tahun,d.sumber].filter(Boolean);return p.length?'<div class="kt">'+esc(p.join(' \u00b7 '))+'</div>':''}
+
+// isian sumber dana + daftar ruangan pada formulir
+(function(){var s=$('sumber');Object.keys(SUMBER).forEach(function(k){var o=document.createElement('option');o.textContent=SUMBER[k];s.appendChild(o)})})();
+$('lokasi').addEventListener('change',function(){if(!$('pj').value.trim()){var p=roomPj(this.value);if(p)$('pj').value=p}});
+
+// ===== Tampilan Profil Sekolah dan Ruangan =====
+function renderKop(){
+  var h='<div class="kopw"><div class="kopl">'+LOGO_SVG+'</div><div class="kopt"><b>'+esc((profil.nama||'').toUpperCase())+'</b><span>'+esc(profil.alamat)+', '+esc(profil.kota)+'</span><span>NPSN '+esc(profil.npsn)+' \u00b7 Telp. '+esc(profil.telp)+' \u00b7 '+esc(profil.email)+'</span></div></div><div class="kopj">LAPORAN INVENTARIS BARANG SEKOLAH<small>Tahun Ajaran '+esc(profil.ta)+'</small></div>';
+  $('printKop').innerHTML=h;
+  $('printTtd').innerHTML='<div class="ttd"><div><p>Mengetahui,<br>Kepala Sekolah</p><div class="sp"></div><b>'+esc(profil.kepsek)+'</b><span>NIP. '+esc(profil.kepsekNip)+'</span></div><div><p>'+esc(profil.kota)+', '+esc(new Date().toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'}))+'<br>'+esc(profil.ttd2j)+'</p><div class="sp"></div><b>'+esc(profil.ttd2n)+'</b><span>NIP. '+esc(profil.ttd2nip)+'</span></div></div>';
+  document.querySelectorAll('.logoslot').forEach(function(el){if(!el.firstChild)el.innerHTML=LOGO_SVG});
+}
+function renderSekolah(){
+  $('pfView').innerHTML=PFIELDS.map(function(f){return '<div class="kv"><span>'+esc(f[1])+'</span><b>'+esc(profil[f[0]]||'-')+'</b></div>'}).join('');
+  var g=groupBy('lokasi');
+  $('rmList').innerHTML=rooms.map(function(r){
+    var c=g[r.nama]||{j:0,t:0,r:0,x:0};
+    return '<option value="'+esc(r.nama)+'">';
+  }).join('');
+  var used={};rooms.forEach(function(r){used[r.nama]=1});
+  $('rmBody').innerHTML=rooms.map(function(r,i){
+    var c=g[r.nama]||{j:0,t:0,r:0,x:0},bad=c.r+c.x;
+    return '<tr><td class="num">'+(i+1)+'</td><td><b>'+esc(r.nama)+'</b>'+(r.ket?'<div class="kt">'+esc(r.ket)+'</div>':'')+'</td><td>'+esc(r.jenis)+'</td><td>'+esc(r.pj)+'</td><td class="num'+(c.j?'':' z')+'">'+c.j+'</td><td class="num'+(c.t?'':' z')+'"><b>'+fmtNum(c.t)+'</b></td><td class="num'+(bad?'':' z')+'">'+fmtNum(bad)+'</td>'
+     +'<td class="num noprint needs-seed"><div class="acts"><button class="ib" type="button" data-redit="'+esc(r.id)+'" aria-label="Edit '+esc(r.nama)+'" title="Edit">'+ico('edit',16)+'</button><button class="ib del" type="button" data-rdel="'+esc(r.id)+'" aria-label="Hapus '+esc(r.nama)+'" title="Hapus">'+ico('trash',16)+'</button></div></td></tr>';
+  }).join('');
+  var extra=Object.keys(g).filter(function(k){return !used[k]});
+  $('rmNote').hidden=!extra.length;
+  $('rmNote').textContent=extra.length?'Lokasi barang yang belum terdaftar sebagai ruangan: '+extra.join(', ')+'.':'';
+  $('rmInfo').innerHTML='<b>'+rooms.length+'</b> ruangan terdaftar';
+  renderKop();
+}
+$('pfEdit').addEventListener('click',function(){
+  if(!can('seed'))return;
+  $('pfFields').innerHTML=PFIELDS.map(function(f){return '<div class="f"><label for="pf_'+f[0]+'">'+esc(f[1])+'</label><input id="pf_'+f[0]+'" autocomplete="off" value="'+esc(profil[f[0]]||'')+'"></div>'}).join('');
+  $('pfView').hidden=true;$('pfForm').hidden=false;$('pfEdit').hidden=true;
+});
+$('pfCancel').addEventListener('click',function(){$('pfView').hidden=false;$('pfForm').hidden=true;$('pfEdit').hidden=false});
+$('pfForm').addEventListener('submit',function(e){
+  e.preventDefault();if(!can('seed'))return;
+  var np=Object.assign({},profil),bad='';
+  PFIELDS.forEach(function(f){np[f[0]]=$('pf_'+f[0]).value.trim().replace(/\s+/g,' ')});
+  ['nama','alamat','kota','kepsek'].forEach(function(k){if(!np[k])bad=k});
+  if(bad){$('pfErr').textContent='Nama sekolah, alamat, kota, dan nama kepala sekolah wajib diisi.';return}
+  $('pfErr').textContent='';profil=np;saveProfil();logAct('Ubah profil sekolah',profil.nama);buildChrome();
+  $('pfView').hidden=false;$('pfForm').hidden=true;$('pfEdit').hidden=false;renderSekolah();toast('Profil sekolah disimpan');
+});
+function openRoom(id){
+  roomId=id||null;var r=id?rooms.filter(function(x){return x.id===id})[0]:null;
+  $('rmTitle').textContent=r?'Edit Ruangan':'Tambah Ruangan';$('rmErr').textContent='';
+  $('rmJenis').innerHTML=RJENIS.map(function(j){return '<option>'+esc(j)+'</option>'}).join('');
+  $('rmNama').value=r?r.nama:'';$('rmJenis').value=r?r.jenis:RJENIS[0];$('rmPj').value=r?r.pj:'';$('rmKet').value=r?r.ket:'';
+  $('rmModal').classList.add('on');$('rmNama').focus();
+}
+$('btnRoomAdd').addEventListener('click',function(){if(can('seed'))openRoom()});
+$('rmCancel').addEventListener('click',function(){$('rmModal').classList.remove('on')});
+$('rmModal').addEventListener('click',function(e){if(e.target===$('rmModal'))$('rmModal').classList.remove('on')});
+$('rmForm').addEventListener('submit',function(e){
+  e.preventDefault();if(!can('seed'))return;
+  var nama=$('rmNama').value.trim().replace(/\s+/g,' '),jenis=$('rmJenis').value,pj=$('rmPj').value.trim(),ket=$('rmKet').value.trim(),er=$('rmErr');
+  if(nama.length<3){er.textContent='Nama ruangan wajib diisi (minimal 3 huruf).';return}
+  if(!pj){er.textContent='Penanggung jawab wajib diisi.';return}
+  var dup=roomByName(nama);if(dup&&dup.id!==roomId){er.textContent='Nama ruangan sudah ada.';return}
+  if(roomId){
+    var r=rooms.filter(function(x){return x.id===roomId})[0],old=r.nama;
+    if(old!==nama){data.forEach(function(d){if(d.lokasi===old)d.lokasi=nama});save()}
+    r.nama=nama;r.jenis=jenis;r.pj=pj;r.ket=ket;logAct('Ubah ruangan',nama);
+  }else{rooms.push({id:'r'+Date.now().toString(36),nama:nama,jenis:jenis,pj:pj,ket:ket});logAct('Tambah ruangan',nama)}
+  saveRooms();$('rmModal').classList.remove('on');render();renderViews();toast('Data ruangan disimpan');
+});
+$('rmBody').addEventListener('click',function(e){
+  if(!can('seed'))return;
+  var be=e.target.closest('[data-redit]'),bd=e.target.closest('[data-rdel]');
+  if(be)openRoom(be.getAttribute('data-redit'));
+  if(bd){
+    var r=rooms.filter(function(x){return x.id===bd.getAttribute('data-rdel')})[0];if(!r)return;
+    if(data.some(function(d){return d.lokasi===r.nama})){toast('Ruangan masih berisi barang. Pindahkan barangnya dulu sebelum menghapus.');return}
+    pendPerm='seed';pending=function(){rooms=rooms.filter(function(x){return x.id!==r.id});saveRooms();logAct('Hapus ruangan',r.nama);renderViews();toast('Ruangan dihapus')};
+    $('mTitle').textContent='Hapus ruangan ini?';$('mText').textContent='Ruangan "'+r.nama+'" akan dihapus dari daftar.';
+    $('mYes').textContent='Ya, Hapus';$('modal').classList.add('on');$('mNo').focus();
+  }
+});
+
+// ===== Grafik dan ringkasan visual =====
+var COL={b:'#1f8a5b',r:'#d99a0b',x:'#c0392b'};
+function condTotals(){var o={t:0,b:0,r:0,x:0};data.forEach(function(d){o.t+=d.jumlah;if(d.kondisi==='Baik')o.b+=d.jumlah;else if(d.kondisi==='Rusak Ringan')o.r+=d.jumlah;else o.x+=d.jumlah});return o}
+function donutSvg(o,lbl){
+  var C=2*Math.PI*52,off=0,s='<svg viewBox="0 0 140 140" class="donut" role="img" aria-label="Komposisi kondisi barang"><circle cx="70" cy="70" r="52" fill="none" stroke="#e8eef8" stroke-width="17"/>';
+  [[o.b,COL.b],[o.r,COL.r],[o.x,COL.x]].forEach(function(g){if(!g[0]||!o.t)return;var len=C*g[0]/o.t;s+='<circle cx="70" cy="70" r="52" fill="none" stroke="'+g[1]+'" stroke-width="17" stroke-dasharray="'+len.toFixed(2)+' '+(C-len).toFixed(2)+'" stroke-dashoffset="'+(-off).toFixed(2)+'" transform="rotate(-90 70 70)"/>';off+=len});
+  return s+'<text x="70" y="70" text-anchor="middle" class="dv">'+fmtNum(o.t)+'</text><text x="70" y="88" text-anchor="middle" class="dl">'+(lbl||'unit barang')+'</text></svg>';
+}
+function legendHtml(o){
+  function row(c,n,v){var p=o.t?Math.round(v*100/o.t):0;return '<li><i style="background:'+c+'"></i><span>'+n+'</span><b>'+fmtNum(v)+'</b><em>'+p+'%</em></li>'}
+  return '<ul class="lg">'+row(COL.b,'Kondisi baik',o.b)+row(COL.r,'Rusak ringan',o.r)+row(COL.x,'Rusak berat',o.x)+'</ul>';
+}
+function stripHtml(){
+  var F=[['barang','Catat barang','Kode, merek, tahun, dan sumber dana tersimpan rapi.'],['kondisi','Pantau kondisi','Tahu mana yang baik dan mana yang perlu diperbaiki.'],['lokasi','Kenali lokasi','Setiap barang punya ruangan dan penanggung jawab.'],['laporan','Cetak laporan','Laporan dengan kop sekolah, siap dicetak atau PDF.']];
+  return '<div class="wrap"><div class="ffeat">'+F.map(function(f,i){return '<div class="ff f'+i+'"><div class="ic">'+ico(f[0],26)+'</div><h4>'+f[1]+'</h4><p>'+f[2]+'</p></div>'}).join('')+'</div></div>';
+}
+function buildHeroPrev(){}
+function buildChrome(){
+  if($('pTop'))$('pTop').innerHTML='<div class="wrap"><span><b>'+esc(profil.nama)+'</b> \u00b7 NPSN '+esc(profil.npsn)+' \u00b7 Akreditasi '+esc(profil.akreditasi)+'</span><span class="pt2">'+esc(profil.alamat)+', '+esc(profil.kota)+' \u00b7 Telp. '+esc(profil.telp)+'</span></div>';
+  if($('pFooter'))$('pFooter').innerHTML='<div class="wrap fg"><div class="fc fid"><div class="fb"><div class="logo logoslot"></div><b>InventarisKu</b></div><p>Sistem Informasi Pengelolaan Data Inventaris Barang Sekolah</p><p class="fa">'+esc(profil.nama)+'<br>'+esc(profil.alamat)+'<br>'+esc(profil.kota)+'</p></div>'
+   +'<div class="fc"><h5>Navigasi</h5><a href="#beranda" data-go="beranda">Beranda</a><a href="#tujuan" data-go="tujuan">Tujuan dan Manfaat</a><a href="#pengguna" data-go="pengguna">Jenis Pengguna</a><a href="#panduan" data-go="panduan">Panduan Login</a><a href="#komponen" data-go="komponen">Komponen Aplikasi</a></div>'
+   +'<div class="fc"><h5>Kontak</h5><p>Telp. '+esc(profil.telp)+'</p><p>'+esc(profil.email)+'</p><p>NPSN '+esc(profil.npsn)+'</p><p>Tahun Ajaran '+esc(profil.ta)+'</p></div></div>'
+   +'<div class="fbar"><div class="wrap"><span>\u00a9 '+new Date().getFullYear()+' '+esc(profil.nama)+'. Seluruh hak dilindungi.</span><span>Prototipe: akun dan data tersimpan di peramban perangkat ini.</span></div></div>';
+  document.querySelectorAll('.logoslot').forEach(function(el){if(!el.firstChild)el.innerHTML=LOGO_SVG});
+  if($('appIdent'))$('appIdent').textContent=profil.nama+' \u00b7 NPSN '+profil.npsn+' \u00b7 Tahun Ajaran '+profil.ta;
+}
+function renderCharts(){
+  if(!$('chDonut'))return;var c=condTotals();
+  var pc=c.t?Math.round(c.b*100/c.t):0;$('chDonut').innerHTML='<div class="dwrap">'+donutSvg(c)+legendHtml(c)+'</div><div class="dsum"><b>'+pc+'%</b> barang dalam kondisi baik. <b>'+fmtNum(c.r+c.x)+'</b> unit perlu diperbaiki atau diganti.</div>';
+  var rc=catStats(),mx=0;KATS.forEach(function(k){mx=Math.max(mx,rc[k].t)});
+  $('chBars').innerHTML=KATS.map(function(k){
+    var x=rc[k],w=mx?x.t*100/mx:0,seg=function(v,col){return x.t&&v?'<i style="width:'+(v*100/x.t)+'%;background:'+col+'"></i>':''};
+    return '<div class="hb"><div class="hbt"><span>'+esc(k.replace('Perlengkapan ','').replace('Peralatan ',''))+'</span><b>'+fmtNum(x.t)+'</b></div><div class="hbb"><div style="width:'+w.toFixed(1)+'%">'+seg(x.b,COL.b)+seg(x.r,COL.r)+seg(x.x,COL.x)+'</div></div></div>';
+  }).join('');
+  var bad=data.filter(function(d){return d.kondisi!=='Baik'}).sort(function(a,b){return (a.kondisi==='Rusak Berat'?0:1)-(b.kondisi==='Rusak Berat'?0:1)||b.jumlah-a.jumlah}).slice(0,6);
+  $('chAttn').innerHTML=bad.length?bad.map(function(d){return '<li><div><b>'+esc(d.nama)+'</b><span>'+esc(d.lokasi)+(d.pj?' \u00b7 PJ '+esc(d.pj):'')+'</span></div><div class="ar"><span class="pill '+condClass(d.kondisi)+'">'+esc(d.kondisi)+'</span><em>'+fmtNum(d.jumlah)+' '+esc(d.satuan)+'</em></div></li>'}).join(''):'<li><div><b>Semua barang dalam kondisi baik.</b></div></li>';
+}
+var _oldSync2=syncPubNav;syncPubNav=function(){_oldSync2();buildHeroPrev()};
+
+// ===== Manajemen pengguna (khusus Admin) =====
+var usrId=null;
+function renderUsers(){
+  if(!canView('pengguna'))return;
+  var me=sess();
+  $('usrBody').innerHTML=users.map(function(u){
+    var self=me&&me.id===u.id;
+    return '<tr><td><div class="nm">'+esc(u.nama)+(self?' <span class="pill rl-umum">Anda</span>':'')+'</div></td><td>'+esc(u.email)+'</td>'
+      +'<td><span class="pill rl-'+esc(u.role)+'">'+esc(ROLES[u.role])+'</span></td>'
+      +'<td><span class="pill '+(u.aktif?'st-on">Aktif':'st-off">Nonaktif')+'</span></td><td style="white-space:nowrap">'+fmtDate(u.dibuat)+'</td>'
+      +'<td class="noprint"><div class="acts"><button class="ib" type="button" data-uedit="'+esc(u.id)+'" aria-label="Edit '+esc(u.nama)+'" title="Edit akun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></button>'
+      +(self?'':'<button class="ib del" type="button" data-udel="'+esc(u.id)+'" aria-label="Hapus '+esc(u.nama)+'" title="Hapus akun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>')+'</div></td></tr>';
+  }).join('');
+  var c={};users.forEach(function(u){c[u.role]=(c[u.role]||0)+1});
+  $('usrInfo').innerHTML='Total <b>'+users.length+'</b> akun: '+Object.keys(ROLES).map(function(r){return (c[r]||0)+' '+ROLES[r]}).join(', ');
+}
+function activeAdmins(exceptId){return users.filter(function(u){return u.role==='admin'&&u.aktif&&u.id!==exceptId}).length}
+function openUser(id){
+  if(!can('users'))return;usrId=id||null;var u=id?userById(id):null;$('usrErr').textContent='';
+  $('usrTitle').textContent=u?'Edit Pengguna':'Tambah Pengguna';$('usrSub').textContent=u?'Ubah data atau hak akses akun ini.':'Akun baru langsung aktif.';
+  $('uNama').value=u?u.nama:'';$('uEmail').value=u?u.email:'';$('uPeran').value=u?u.role:'guru';$('uAktif').value=u&&!u.aktif?'0':'1';
+  $('uPass').value='';$('uPassLbl').textContent=u?'Kata sandi baru (kosongkan jika tidak diubah)':'Kata sandi awal';
+  $('usrModal').classList.add('on');$('uNama').focus();
+}
+$('btnUserAdd').addEventListener('click',function(){openUser(null)});
+$('usrCancel').addEventListener('click',function(){$('usrModal').classList.remove('on')});
+$('usrModal').addEventListener('click',function(e){if(e.target===$('usrModal'))$('usrModal').classList.remove('on')});
+$('usrBody').addEventListener('click',function(e){
+  if(!can('users'))return;
+  var be=e.target.closest('[data-uedit]'),bd=e.target.closest('[data-udel]');
+  if(be)openUser(be.getAttribute('data-uedit'));
+  if(bd){
+    var u=userById(bd.getAttribute('data-udel')),me=sess();if(!u||(me&&me.id===u.id))return;
+    if(u.role==='admin'&&u.aktif&&activeAdmins(u.id)<1){toast('Tidak bisa menghapus: harus ada minimal satu Admin aktif.');return}
+    pendPerm='users';pending=function(){
+      users=users.filter(function(x){return x.id!==u.id});saveUsers();logAct('Hapus pengguna',u.nama+' ('+u.email+')');renderUsers();toast('Akun berhasil dihapus');
+    };
+    $('mTitle').textContent='Hapus akun ini?';$('mText').textContent='Akun "'+u.nama+'" ('+u.email+') akan dihapus dan tidak bisa masuk lagi.';
+    $('mYes').textContent='Ya, Hapus';$('modal').classList.add('on');$('mNo').focus();
+  }
+});
+$('usrForm').addEventListener('submit',function(e){
+  e.preventDefault();if(!can('users'))return;var er=$('usrErr');er.textContent='';
+  var nama=$('uNama').value.trim().replace(/\s+/g,' '),em=normEmail($('uEmail').value),role=$('uPeran').value,aktif=$('uAktif').value==='1',pw=$('uPass').value;
+  var u=usrId?userById(usrId):null,me=sess();
+  if(nama.length<3){er.textContent='Nama lengkap wajib diisi.';return}
+  if(!validEmail(em)){er.textContent='Masukkan email yang valid.';return}
+  if(!ROLES[role]){er.textContent='Peran tidak valid.';return}
+  var dup=userByEmail(em);if(dup&&(!u||dup.id!==u.id)){er.textContent='Email sudah dipakai akun lain.';return}
+  if(!u&&pw.length<8){er.textContent='Kata sandi awal minimal 8 karakter.';return}
+  if(u&&pw&&pw.length<8){er.textContent='Kata sandi baru minimal 8 karakter.';return}
+  if(u&&me&&u.id===me.id&&!aktif){er.textContent='Anda tidak dapat menonaktifkan akun sendiri.';return}
+  if(u&&u.role==='admin'&&u.aktif&&(role!=='admin'||!aktif)&&activeAdmins(u.id)<1){er.textContent='Harus ada minimal satu Admin aktif.';return}
+  if(!u){
+    var id=newId();
+    hp(id,pw).then(function(h){
+      users.push({id:id,salt:id,nama:nama,email:em,role:role,hash:h,rec:null,changed:false,aktif:aktif,dibuat:today()});
+      saveUsers();logAct('Tambah pengguna',nama+' ('+ROLES[role]+')');renderUsers();$('usrModal').classList.remove('on');toast('Akun berhasil dibuat');
+    });
+  }else{
+    var oldRole=u.role,oldAktif=u.aktif,done=function(){
+      u.nama=nama;u.email=em;u.role=role;u.aktif=aktif;saveUsers();
+      logAct('Ubah pengguna',nama+(oldRole!==role?' (peran: '+ROLES[oldRole]+' ke '+ROLES[role]+')':'')+(oldAktif!==aktif?(aktif?' (diaktifkan)':' (dinonaktifkan)'):''));
+      if(me&&me.id===u.id){$('uName').textContent=u.nama;$('uRole').textContent=ROLES[u.role]+' \u00b7 '+ROLE_NOTE[u.role];applyRole();buildNav();go(curView)}
+      render();$('usrModal').classList.remove('on');toast('Data akun diperbarui');
+    };
+    if(pw){hp(u.salt,pw).then(function(h){u.hash=h;u.changed=(me&&me.id===u.id);logAct('Reset kata sandi pengguna',u.email);done()})}else done();
+  }
+});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'){$('usrModal').classList.remove('on');$('fgModal').classList.remove('on')}});
+
+// ===== Tampilan kategori, kondisi, lokasi, laporan, publik =====
+function catStats(){var rc={};KATS.forEach(function(k){rc[k]={j:0,t:0,b:0,r:0,x:0}});data.forEach(function(d){var c=rc[d.kategori];if(!c)return;c.j++;c.t+=d.jumlah;if(d.kondisi==='Baik')c.b+=d.jumlah;else if(d.kondisi==='Rusak Ringan')c.r+=d.jumlah;else c.x+=d.jumlah});return rc}
+function groupBy(key){var g={};data.forEach(function(d){var k=d[key];if(!g[k])g[k]={j:0,t:0,b:0,r:0,x:0,items:[]};var c=g[k];c.j++;c.t+=d.jumlah;c.items.push(d);if(d.kondisi==='Baik')c.b+=d.jumlah;else if(d.kondisi==='Rusak Ringan')c.r+=d.jumlah;else c.x+=d.jumlah});return g}
+function barHtml(c){var t=c.t||1;return '<div class="bar" title="Baik '+c.b+', Rusak ringan '+c.r+', Rusak berat '+c.x+'"><i style="width:'+(c.b/t*100)+'%;background:var(--ok)"></i><i style="width:'+(c.r/t*100)+'%;background:var(--warn)"></i><i style="width:'+(c.x/t*100)+'%;background:var(--bad)"></i></div>'}
+function goFilter(kat,kon,lok){$('q').value='';$('fKat').value=kat||'';$('fKon').value=kon||'';$('fLok').value=lok||'';render();go('barang')}
+function fillLok(){
+  var cur=$('fLok').value,g=groupBy('lokasi'),ks=Object.keys(g).sort();
+  $('fLok').innerHTML='<option value="">Semua lokasi</option>'+ks.map(function(k){return '<option>'+esc(k)+'</option>'}).join('');
+  $('fLok').value=ks.indexOf(cur)>-1?cur:'';
+}
+function renderKat(){
+  var rc=catStats();
+  $('katCards').innerHTML=KATS.map(function(k,i){var c=rc[k];
+    return '<div class="pc"><div class="ic">'+ico('kategori')+'</div><h4>'+esc(k)+'</h4><div class="big">'+fmtNum(c.t)+' <small>unit</small></div><p>'+c.j+' jenis barang</p>'+barHtml(c)+'<p style="font-size:12px">Baik '+fmtNum(c.b)+' \u00b7 Rusak ringan '+fmtNum(c.r)+' \u00b7 Rusak berat '+fmtNum(c.x)+'</p><div class="go"><button class="btn soft" type="button" data-fk="'+i+'">Lihat barang</button></div></div>';
+  }).join('');
+}
+function renderKon(){
+  var defs=[['Baik','Kondisi Baik','var(--ok)'],['Rusak Ringan','Rusak Ringan','var(--warn)'],['Rusak Berat','Rusak Berat','var(--bad)']];
+  $('konCards').innerHTML=defs.map(function(df){
+    var items=data.filter(function(d){return d.kondisi===df[0]}).sort(function(a,b){return b.jumlah-a.jumlah}),t=0;items.forEach(function(d){t+=d.jumlah});
+    return '<div class="pc"><div class="ic" style="background:'+df[2]+';color:#fff">'+ico('kondisi')+'</div><h4>'+df[1]+'</h4><div class="big">'+fmtNum(t)+' <small>unit</small></div><p>'+items.length+' jenis barang</p>'
+      +'<ul class="lst">'+(items.length?items.map(function(d){return '<li><span>'+esc(d.nama)+'</span><span>'+fmtNum(d.jumlah)+' '+esc(d.satuan)+'</span></li>'}).join(''):'<li><span>Tidak ada barang</span><span></span></li>')+'</ul>'
+      +'<div class="go"><button class="btn soft" type="button" data-fc="'+esc(df[0])+'">Lihat di Data Barang</button></div></div>';
+  }).join('');
+}
+function renderLok(){
+  var g=groupBy('lokasi'),ks=Object.keys(g).sort();
+  $('lokCards').innerHTML=ks.length?ks.map(function(k){var c=g[k];
+    return '<div class="pc"><div class="ic">'+ico('lokasi')+'</div><h4>'+esc(k)+'</h4><div class="big">'+fmtNum(c.t)+' <small>unit</small></div><p>'+c.j+' jenis barang</p>'+barHtml(c)
+      +'<ul class="lst">'+c.items.map(function(d){return '<li><span>'+esc(d.nama)+'</span><span>'+fmtNum(d.jumlah)+' '+esc(d.satuan)+'</span></li>'}).join('')+'</ul>'
+      +'<div class="go"><button class="btn soft" type="button" data-fl="'+esc(k)+'">Lihat di Data Barang</button></div></div>';
+  }).join(''):'<div class="pc"><p>Belum ada data lokasi.</p></div>';
+}
+$('katCards').addEventListener('click',function(e){var b=e.target.closest('[data-fk]');if(b&&canView('barang'))goFilter(KATS[+b.getAttribute('data-fk')],'','')});
+$('konCards').addEventListener('click',function(e){var b=e.target.closest('[data-fc]');if(b&&canView('barang'))goFilter('',b.getAttribute('data-fc'),'')});
+$('lokCards').addEventListener('click',function(e){var b=e.target.closest('[data-fl]');if(b&&canView('barang'))goFilter('','',b.getAttribute('data-fl'))});
+function recapRows(g,keys){
+  var cell=function(n,bold){return '<td class="num'+(n?'':' z')+'">'+(bold?'<b>'+fmtNum(n)+'</b>':fmtNum(n))+'</td>'},T={j:0,t:0,b:0,r:0,x:0};
+  var body=keys.map(function(k){var c=g[k];['j','t','b','r','x'].forEach(function(f){T[f]+=c[f]});return '<tr><td>'+esc(k)+'</td>'+cell(c.j)+cell(c.t,true)+cell(c.b)+cell(c.r)+cell(c.x)+'</tr>'}).join('');
+  return[body,'<tr><td>TOTAL</td><td class="num">'+T.j+'</td><td class="num">'+fmtNum(T.t)+'</td><td class="num">'+fmtNum(T.b)+'</td><td class="num">'+fmtNum(T.r)+'</td><td class="num">'+fmtNum(T.x)+'</td></tr>'];
+}
+function renderLap(){
+  var a=recapRows(catStats(),KATS);$('lapKatBody').innerHTML=a[0];$('lapKatFoot').innerHTML=a[1];
+  var g=groupBy('lokasi'),ks=Object.keys(g).sort(),b=recapRows(g,ks);$('lapLokBody').innerHTML=b[0];$('lapLokFoot').innerHTML=b[1];
+}
+$('btnCetak2').addEventListener('click',function(){if(!can('report'))return;try{window.print()}catch(e){}toast('Jika jendela cetak tidak muncul, gunakan tombol Unduh PDF.')});
+$('btnPdf2').addEventListener('click',function(){if(can('report'))doPdf(true)});
+// informasi publik (tanpa kondisi, lokasi, kode, dan keterangan)
+KATS.forEach(function(k){var o=document.createElement('option');o.textContent=k;$('pKat').appendChild(o)});
+function renderPub(){
+  var tot=0,kt={};data.forEach(function(d){tot+=d.jumlah;kt[d.kategori]=1});
+  $('pbTotal').textContent=fmtNum(tot);$('pbJenis').textContent=data.length;$('pbKat').textContent=Object.keys(kt).length;
+  var q=$('pq').value.trim().toLowerCase(),fk=$('pKat').value;
+  var rows=data.filter(function(d){return(!q||d.nama.toLowerCase().indexOf(q)>-1)&&(!fk||d.kategori===fk)});
+  $('pbBody').innerHTML=rows.map(function(d,i){return '<tr><td class="num">'+(i+1)+'</td><td><span class="nm">'+esc(d.nama)+'</span></td><td>'+esc(d.kategori)+'</td><td class="num"><b>'+fmtNum(d.jumlah)+'</b></td><td>'+esc(d.satuan)+'</td></tr>'}).join('');
+  $('pbEmpty').hidden=rows.length>0;$('pbInfo').innerHTML='Menampilkan <b>'+rows.length+'</b> dari <b>'+data.length+'</b> jenis barang';
+}
+['input','change'].forEach(function(ev){['pq','pKat'].forEach(function(id){$(id).addEventListener(ev,renderPub)})});
+$('btnCetak').addEventListener('click',function(){if(!can('report'))return;try{window.print()}catch(e){}toast('Jika jendela cetak tidak muncul, gunakan tombol Unduh PDF.')});
+function renderViews(){fillLok();renderKat();renderKon();renderLok();renderLap();renderPub();renderSekolah();renderCharts();renderUsers();if(canView('riwayat'))renderLog()}
+
+// ===== Mulai =====
+loadProfil();loadRooms();
+data=load();
+if(!wasSeeded()){
+  var pristineOld=data.length===SEED.length&&data.every(function(d,i){var r=SEED[i];return d.id==='b'+String(i+1).padStart(3,'0')&&d.nama===r[0]&&d.jumlah===r[2]&&d.lokasi===r[4]&&d.kondisi==='Baik'&&d.ket==='Data awal (simulasi)'});
+  if(!data.length||pristineOld||data.every(function(d){return /^s/.test(d.id)})){data=buildSeed();save()}
+  markSeeded();
+}
+migrateData();
+logs=loadJ(LKEY,memL)||[];if(!Array.isArray(logs))logs=[];
+clearForm();render();buildPub();setState('pub');
+initUsers().then(function(){
+  var DEMO=[
+    {nama:'Siti Rahmawati, S.Pd.',email:'siti.rahmawati@cendekia.sch.id',role:'guru',pw:'Guru2@2026'},
+    {nama:'Budi Santoso, S.Pd.',email:'budi.santoso@cendekia.sch.id',role:'guru',pw:'Guru3@2026'},
+    {nama:'Dewi Lestari, S.Si.',email:'dewi.lestari@cendekia.sch.id',role:'guru',pw:'Guru4@2026'},
+    {nama:'Agus Prasetyo',email:'agus.prasetyo@cendekia.sch.id',role:'tu',pw:'StafTU2@2026'},
+    {nama:'Dosen Penguji',email:'dosen@cendekia.sch.id',role:'dosen',pw:'Dosen@2026'},
+    {nama:'Pengguna Umum Contoh',email:'ortu@contoh.com',role:'umum',pw:'Umum@2026'}];
+  var REN={'admin@cendekia.sch.id':['Administrator','Rudi Hartono, S.Kom.'],'kepsek@cendekia.sch.id':['Kepala Sekolah','Drs. H. Ahmad Fauzi, M.Pd.'],'tu@cendekia.sch.id':['Staf Tata Usaha','Dian Kusumawati, S.E.'],'guru@cendekia.sch.id':['Guru Contoh','Hendra Wijaya, S.Pd.'],'ortu@contoh.com':['Orang Tua Siswa','Pengguna Umum Contoh']};
+  var chg=false;Object.keys(REN).forEach(function(k){var u=userByEmail(k);if(u&&u.nama===REN[k][0]){u.nama=REN[k][1];chg=true}});if(chg)saveUsers();
+  var add=DEMO.filter(function(d){return !userByEmail(d.email)});
+  if(!add.length)return;
+  return Promise.all(add.map(function(d){var salt=newId();return hp(salt,d.pw).then(function(h){return{id:newId(),salt:salt,nama:d.nama,email:d.email,role:d.role,hash:h,rec:null,changed:false,aktif:true,dibuat:today()}})})).then(function(nu){
+    users=users.concat(nu);saveUsers();renderUsers();
+  });
+}).then(function(){
+  if(logs.length)return;
+  function ago(d,h){var x=new Date();x.setDate(x.getDate()-d);x.setHours(h,15+d,0,0);return x.toISOString()}
+  var A=userByEmail('admin@cendekia.sch.id'),K=userByEmail('kepsek@cendekia.sch.id'),T=userByEmail('tu@cendekia.sch.id');
+  if(!A||!K||!T)return;
+  function L(d,h,u,a,det){return{t:ago(d,h),nama:u.nama,role:u.role,aksi:a,detail:det}}
+  logs=[
+    L(0,8,K,'Masuk','Login berhasil'),
+    L(1,14,T,'Ubah data barang','Printer (ELK-001) - kondisi diperbarui'),
+    L(2,10,A,'Tambah pengguna','Agus Prasetyo (Staf Administrasi/TU)'),
+    L(3,9,T,'Masuk','Login berhasil'),
+    L(5,13,A,'Ubah data barang','Papan Tulis - lokasi dan kondisi diperbarui'),
+    L(7,8,A,'Tambah pengguna','Siti Rahmawati, S.Pd. (Guru)'),
+    L(9,11,K,'Unduh laporan','Laporan inventaris (PDF)'),
+    L(12,9,A,'Muat data awal','Data awal inventaris sekolah'),
+    L(14,10,A,'Ubah profil sekolah','Identitas sekolah dan kepala sekolah diperbarui')];
+  saveLogs();if(canView('riwayat'))renderLog();
+});
+})();
